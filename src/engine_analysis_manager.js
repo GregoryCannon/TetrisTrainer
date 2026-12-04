@@ -49,6 +49,42 @@ const adjAutoCalcCheckbox = document.getElementById(
   "engine-adj-auto-calc-checkbox"
 );
 const precomputeOverlaySvg = document.getElementById("precompute-overlay");
+const inputSeqModal = document.getElementById("input-seq-modal");
+const inputSeqModalClose = document.getElementById("input-seq-modal-close");
+
+function openInputSeqModal() {
+  if (inputSeqModal != null) {
+    inputSeqModal.style.display = "flex";
+  }
+}
+
+function closeInputSeqModal() {
+  if (inputSeqModal != null) {
+    inputSeqModal.style.display = "none";
+  }
+}
+
+if (inputSeqModalClose != null) {
+  inputSeqModalClose.addEventListener("click", closeInputSeqModal);
+}
+if (inputSeqModal != null) {
+  inputSeqModal.addEventListener("click", (e) => {
+    if (e.target === inputSeqModal) {
+      closeInputSeqModal();
+    }
+  });
+  // Capture-phase Escape so closing the modal doesn't also dismiss the right drawer.
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      if (e.key === "Escape" && inputSeqModal.style.display !== "none") {
+        e.stopImmediatePropagation();
+        closeInputSeqModal();
+      }
+    },
+    true
+  );
+}
 const backendErrorText = document.getElementById("engine-backend-error");
 const requestButton = document.getElementById("engine-calculate-button");
 const engineAutopauseCheckbox = document.getElementById(
@@ -817,6 +853,17 @@ EngineAnalysisManager.prototype.setAnalysisMode = function (mode) {
   this.syncAnalysisModeUi();
 };
 
+EngineAnalysisManager.prototype.enableAdjustmentOptimizationMode = function () {
+  this.setAnalysisMode(ANALYSIS_MODE_ADJUSTMENT_PATH);
+  if (adjAutoCalcCheckbox != null) {
+    adjAutoCalcCheckbox.checked = true;
+  }
+  const prefs = getUiPrefs();
+  prefs.engineAnalysisMode = ANALYSIS_MODE_ADJUSTMENT_PATH;
+  prefs.engineAdjAutoCalc = true;
+  saveUiPrefs(prefs);
+};
+
 EngineAnalysisManager.prototype.invalidatePrecompute = function () {
   this.precomputeRequestEpoch += 1;
   this.pendingAutoPrecompute = false;
@@ -874,12 +921,22 @@ EngineAnalysisManager.prototype.getActiveHighlightNextPiece = function () {
   return val || null;
 };
 
+function isMainMenuActive() {
+  const gameState = G_GetGameState();
+  return gameState == null || gameState === GameState.START_SCREEN;
+}
+
 EngineAnalysisManager.prototype.renderPrecomputeOverlayForIndex = function (
   index,
   hoveredBranchKey = null
 ) {
   const state = this.currentPrecomputeState;
-  if (!state || !state.distinctPhantoms || !state.distinctPhantoms[index]) {
+  if (
+    isMainMenuActive() ||
+    !state ||
+    !state.distinctPhantoms ||
+    !state.distinctPhantoms[index]
+  ) {
     this.precomputeOverlay.clear();
     return;
   }
@@ -1454,11 +1511,7 @@ EngineAnalysisManager.prototype.loadPrecomputeResponse = function (
       preSeqRow.classList.add("phantom-pre-seq");
       const preLabel = document.createElement("span");
       preLabel.classList.add("phantom-pre-seq-label");
-      const frameCount =
-        phantom.midair.frameIndex != null
-          ? phantom.midair.frameIndex
-          : response.reactionTime;
-      preLabel.textContent = `Pre-${frameCount}f:`;
+      preLabel.textContent = "Pre-reaction:";
       const preCode = document.createElement("code");
       preCode.classList.add("phantom-seq-code");
       preCode.textContent = formatDisplayInputSequence(
@@ -1560,6 +1613,21 @@ EngineAnalysisManager.prototype.loadPrecomputeResponse = function (
     }
     table.appendChild(tbody);
     detailPanel.appendChild(table);
+
+    const detailFooter = document.createElement("div");
+    detailFooter.classList.add("phantom-detail-footer");
+    const seqHelpLink = document.createElement("button");
+    seqHelpLink.type = "button";
+    seqHelpLink.classList.add("input-seq-help-link");
+    seqHelpLink.textContent = "Input Sequence Explanation";
+    seqHelpLink.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openInputSeqModal();
+      seqHelpLink.blur();
+    });
+    detailFooter.appendChild(seqHelpLink);
+    detailPanel.appendChild(detailFooter);
+
     engineTable.appendChild(detailPanel);
 
     expandBtn.addEventListener("click", (e) => {

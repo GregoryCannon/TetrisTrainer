@@ -820,3 +820,144 @@ body.right-open #right-panel {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+
+.phantom-detail-footer {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  text-align: right;
+}
+
+.input-seq-help-link {
+  padding: 0;
+  background: transparent;
+  border: none;
+  color: #6cc4ee;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica,
+    Arial, sans-serif;
+  font-size: 11px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.input-seq-help-link:hover {
+  background: transparent;
+  color: #a5e9f5;
+}
+
+/* Input Sequence Explanation Modal */
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.65);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica,
+    Arial, sans-serif;
+}
+
+.modal-card {
+  width: 100%;
+  max-width: 400px;
+  max-height: 85vh;
+  overflow-y: auto;
+  padding: 18px 20px 20px;
+  border-radius: 10px;
+  background: #f8fafc;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+  color: #1f2937;
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.modal-header h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: #111827;
+}
+
+.modal-close-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 6px;
+  background: #e5e7eb;
+  color: #374151;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica,
+    Arial, sans-serif;
+  font-size: 18px;
+  line-height: 28px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.modal-close-btn:hover {
+  background: #d1d5db;
+  color: #111827;
+}
+
+.modal-intro {
+  margin: 0 0 14px;
+  color: #374151;
+  font-size: 12.5px;
+}
+
+.modal-section-title {
+  margin: 14px 0 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #111827;
+}
+
+.input-seq-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.input-seq-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 12.5px;
+  color: #1f2937;
+}
+
+.input-seq-row code,
+.modal-intro code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 700;
+  color: #0f172a;
+  white-space: nowrap;
+}
+
+.input-seq-row code {
+  min-width: 56px;
+}
+
+.modal-note {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: #475569;
+}
+
+.modal-note code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 700;
+  color: #0f172a;
+}

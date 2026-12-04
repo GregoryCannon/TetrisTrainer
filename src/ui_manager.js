@@ -32,6 +32,10 @@ function setDrawer(side, open) {
   }
 }
 
+export function openRightDrawer() {
+  setDrawer("right", true);
+}
+
 function isDrawerOpen(side) {
   return document.body.classList.contains(
     side === "left" ? "left-open" : "right-open"

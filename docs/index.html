@@ -240,40 +240,30 @@
                     <div id="pre-game-config">
 
                         <div id="presets-panel">
-                            <h6 id="presets-panel-title" class="section-title">
-                                Presets
-                            </h6>
-
-                            <!-- <div class="preset-section-title">Normal Play</div>
+                            <div class="preset-section-title">Play Tetris</div>
                             <div class="presets-section">
                                 <button class="preset-button" id="preset-standard">Standard</button>
-                                <button class="preset-button" id="preset-standard-tap">Standard (Tapper)</button>
-                            </div> -->
-
-                            <div class="preset-section-title">Practice Tetris</div>
-                            <div class="presets-section">
-                                <button class="preset-button" id="preset-standard">Standard</button>
-                                <button class="preset-button" id="preset-theory-mode">Theory Mode</button>
+                                <button class="preset-button preset-new" id="preset-theory-mode">Theory Mode<span
+                                        class="new-badge">NEW</span></button>
                                 <button class="preset-button" id="preset-dig-practice" style="display: none">Dig
                                     Practice</button>
+                            </div>
+
+                            <div class="preset-section-title">Research Tetris</div>
+                            <div class="presets-section">
+                                <button class="preset-button preset-new"
+                                    id="preset-adjustment-optimization">Adjustment Optimization<span
+                                        class="new-badge">NEW</span></button>
+                                <button class="preset-button" id="preset-edit-board">Edit Board</button>
+                                <button class="preset-button" id="preset-random-board">Random Board</button>
+                            </div>
+
+                            <div class="preset-section-title">Alternate Modes</div>
+                            <div class="presets-section">
                                 <button class="preset-button" id="preset-drought">Drought Practice</button>
-                                <button class="preset-button" id="preset-killscreen">Killscreen Practice</button>
                                 <button class="preset-button" id="preset-slow-killscreen">Slow Killscreen</button>
                                 <button class="preset-button" id="preset-slow-19">Slow 19+</button>
                             </div>
-
-                            <div class="preset-section-title">Exploration</div>
-                            <div class="presets-section">
-                                <button class="preset-button" id="preset-edit-board">Edit Board</button>
-                                <button class="preset-button" id="preset-random-board">Random Board</button>
-                                <!-- <button class="preset-button" id="preset-custom-sequence">Custom
-                                    Sequence</button> -->
-                            </div>
-
-                            <!-- Unused -->
-                            <button class=" preset-button" id="preset-random-board" style="display: none">Random
-                                Board</button>
-
                         </div>
                         <div id="level-select-container">
                             <div id="level-select-title"><span>Level: </span><input id="level-select" type="number"
@@ -487,6 +477,39 @@
 
     <div id="edit-key">Press a new key!</div>
     <div id="theory-unreachable-toast" role="status" aria-live="polite">Not reachable with current input settings</div>
+
+    <div id="input-seq-modal" class="modal-backdrop" role="dialog" aria-modal="true"
+        aria-labelledby="input-seq-modal-title" style="display: none;">
+        <div class="modal-card">
+            <div class="modal-header">
+                <h3 id="input-seq-modal-title">Input Sequence Explanation</h3>
+                <button type="button" id="input-seq-modal-close" class="modal-close-btn"
+                    aria-label="Close">&times;</button>
+            </div>
+            <p class="modal-intro">Each character represents one frame. Pre-reaction shows the initial inputs before
+                reacting, then each piece row shows the continuation.</p>
+            <div class="modal-section-title">Basic Inputs</div>
+            <div class="input-seq-grid">
+                <div class="input-seq-row"><code>.</code><span>No input (wait / fall)</span></div>
+                <div class="input-seq-row"><code>L R</code><span>Shift left / right</span></div>
+                <div class="input-seq-row"><code>A B</code><span>Rotate CW / CCW</span></div>
+            </div>
+            <div class="modal-section-title">Combined Shift + Rotation</div>
+            <p class="modal-note">Tip: <code>L, E, F</code> come from the word "left" and <code>R, I, G</code> come from the word "right".</p>
+            <div class="input-seq-grid">
+                <div class="input-seq-row"><code>E</code><span>Left + A</span></div>
+                <div class="input-seq-row"><code>F</code><span>Left + B</span></div>
+                <div class="input-seq-row"><code>I</code><span>Right + A</span></div>
+                <div class="input-seq-row"><code>G</code><span>Right + B</span></div>
+            </div>
+            <div class="modal-section-title">DAS-Specific Markers</div>
+            <div class="input-seq-grid">
+                <div class="input-seq-row"><code>_</code><span>Hold direction through ARE (0 frames, preserves DAS)</span></div>
+                <div class="input-seq-row"><code>l r</code><span>Hold left / right without shifting (charging or wall-charging)</span></div>
+                <div class="input-seq-row"><code>e f i g</code><span>Rotate while still holding L/R for DAS</span></div>
+            </div>
+        </div>
+    </div>
 
     <script src="main.js"></script>
 

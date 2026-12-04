@@ -19,6 +19,7 @@
 
 #pre-game-config {
   position: absolute;
+  z-index: 10;
   background-color: black;
   left: 0;
   right: 0;
@@ -56,13 +57,18 @@
   background: #d4984e;
 }
 
-#presets-panel-title {
-  font-size: clamp(24px, 3vh, 34px);
-}
-
 .preset-section-title {
   text-align: center;
-  margin-top: clamp(15px, 1.8vh, 26px);
+  margin-top: clamp(16px, 2vh, 26px);
+  margin-bottom: clamp(4px, 0.5vh, 8px);
+  font-size: clamp(18px, 2.2vh, 24px);
+  font-weight: 500;
+  letter-spacing: 0.4px;
+  color: #f0f4f8;
+}
+
+.preset-section-title:first-child {
+  margin-top: 0;
 }
 
 .presets-section {
@@ -73,13 +79,32 @@
 }
 
 .preset-button {
+  position: relative;
   display: inline-block;
   font-size: clamp(16px, 1.9vh, 21px);
   padding: clamp(2px, 0.4vh, 6px) clamp(4px, 0.8vh, 10px);
 }
 
 .presets-section button {
-  margin: clamp(3px, 0.4vh, 6px);
+  margin: clamp(4px, 0.5vh, 7px) clamp(5px, 0.6vh, 8px);
+}
+
+.new-badge {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica,
+    Arial, sans-serif;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  line-height: 1;
+  padding: 2.5px 5px;
+  border-radius: 999px;
+  background: #e03e36;
+  color: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
 }
 
 #level-select-container {

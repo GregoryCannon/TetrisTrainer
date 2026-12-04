@@ -21,7 +21,7 @@ import { BoardGenerator } from "./board_generator.js";
 import { HistoryManager } from "./history_manager.js";
 import { EngineAnalysisManager } from "./engine_analysis_manager.js";
 import { AiPlayer } from "./ai_player.js";
-import "./ui_manager";
+import { openRightDrawer } from "./ui_manager";
 import {
   CUSTOM_SEQUENCE_PRESET,
   DIG_PRACTICE_PRESET,
@@ -1527,7 +1527,6 @@ const presetsMap = {
   // "preset-standard-tap": STANDARD_TAPPER_PRESET,
   "preset-dig-practice": DIG_PRACTICE_PRESET,
   "preset-drought": DROUGHT_PRESET,
-  "preset-killscreen": KILLSCREEN_PRESET,
   "preset-slow-killscreen": SLOW_KILLSCREEN_PRESET,
   "preset-slow-19": SLOW_19_PRESET,
   // "preset-custom-sequence": CUSTOM_SEQUENCE_PRESET,
@@ -1535,24 +1534,51 @@ const presetsMap = {
 
 function deselectAllPresets() {
   for (const id in presetsMap) {
-    document.getElementById(id).classList.remove("selected");
+    const el = document.getElementById(id);
+    if (el) {
+      el.classList.remove("selected");
+    }
   }
 }
 
 // Add click listeners for all the standard preset buttons
 for (const id in presetsMap) {
   const presetObj = presetsMap[id];
+  const el = document.getElementById(id);
+  if (!el) {
+    continue;
+  }
 
-  document.getElementById(id).addEventListener("click", (e) => {
+  el.addEventListener("click", (e) => {
     // Load the corresponding preset
     GameSettingsUi.loadPreset(presetObj);
     // Select that preset
     deselectAllPresets();
     console.log("selecting:", id);
-    document.getElementById(id).classList.add("selected");
+    el.classList.add("selected");
     refreshTheoryUi();
   });
 }
+
+document
+  .getElementById("preset-adjustment-optimization")
+  .addEventListener("click", (e) => {
+    GameSettingsUi.loadPreset(THEORY_MODE_PRESET);
+    deselectAllPresets();
+    if (theoryNextBoxCheckbox != null) {
+      theoryNextBoxCheckbox.checked = true;
+    }
+    if (theoryTimedModeCheckbox != null) {
+      theoryTimedModeCheckbox.checked = false;
+    }
+    const prefs = getUiPrefs();
+    prefs.theoryNextBoxEnabled = true;
+    prefs.theoryTimedModeEnabled = false;
+    saveUiPrefs(prefs);
+    openRightDrawer();
+    m_engineAnalysisManager.enableAdjustmentOptimizationMode();
+    startGame();
+  });
 
 document.getElementById("preset-edit-board").addEventListener("click", (e) => {
   GameSettingsUi.loadPreset(EDIT_BOARD_PRESET);
