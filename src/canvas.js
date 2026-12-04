@@ -439,7 +439,7 @@ function drawHybridGhostSquare(x, y, color, border, isReachable) {
     5 * PIXEL_SIZE
   );
   context.save();
-  context.globalAlpha = isReachable ? THEORY_HYBRID_CORE_ALPHA : 0.4;
+  context.globalAlpha *= isReachable ? THEORY_HYBRID_CORE_ALPHA : 0.4;
   context.fillStyle = color;
   context.fillRect(
     x * SQUARE_SIZE + PIXEL_SIZE,
@@ -470,7 +470,11 @@ function drawHybridGhostSquare(x, y, color, border, isReachable) {
  *   location, such as a tuck), a hybrid combining the landing border with a
  *   colored interior.
  */
-Canvas.prototype.drawTheoryGhosts = function (piece, placement) {
+Canvas.prototype.drawTheoryGhosts = function (
+  piece,
+  placement,
+  opacityScale = 1
+) {
   if (!piece || !placement) {
     return;
   }
@@ -480,6 +484,11 @@ Canvas.prototype.drawTheoryGhosts = function (piece, placement) {
   const color = COLOR_PALETTE[piece.colorId][level % 10];
   const border = piece.colorId === 1;
   const deltaY = dropY - hoverY;
+
+  context.save();
+  if (opacityScale != null && opacityScale !== 1) {
+    context.globalAlpha *= opacityScale;
+  }
 
   // 1. Draw non-overlapping landing-zone cells when the cursor ghost is in midair
   if (isValid && hoverY < dropY) {
@@ -530,7 +539,7 @@ Canvas.prototype.drawTheoryGhosts = function (piece, placement) {
         drawHybridGhostSquare(boardX, boardY, color, border, reachable);
       } else {
         context.save();
-        context.globalAlpha = isValid
+        context.globalAlpha *= isValid
           ? THEORY_CURSOR_GHOST_ALPHA
           : THEORY_INVALID_GHOST_ALPHA;
         this.drawSquare(boardX, boardY, color, border);
@@ -538,6 +547,7 @@ Canvas.prototype.drawTheoryGhosts = function (piece, placement) {
       }
     }
   }
+  context.restore();
 };
 
 // Draw the pieces locked into the board (NB: does not render the current piece)

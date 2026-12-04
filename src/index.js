@@ -75,6 +75,7 @@ const THEORY_TIMED_DURATION_MS = 1000;
 let m_theoryTimerPhase = "active";
 let m_theoryPieceTimerRemainingMs = THEORY_TIMED_DURATION_MS;
 let m_theoryTimerLastTickTime = null;
+let m_isMouseInTheoryPlacementArea = false;
 
 // Set up system theme detection
 const prefersDark = window.matchMedia("(prefers-color-scheme: dark)");
@@ -98,7 +99,11 @@ for (let r = 0; r < NUM_ROW; r++) {
 // Manager objects
 let m_inputManager;
 let m_canvas = new Canvas(m_board);
-let m_boardEditManager = new BoardEditManager(m_board, m_canvas);
+let m_boardEditManager = new BoardEditManager(m_board, m_canvas, () => {
+  if (m_engineAnalysisManager) {
+    m_engineAnalysisManager.invalidatePrecompute();
+  }
+});
 let m_theoryModeManager = new TheoryModeManager(m_board, mainCanvas);
 let m_boardGenerator = new BoardGenerator(m_board);
 let m_pieceSelector = new PieceSelector();
@@ -254,6 +259,9 @@ export const G_Quit = function () {
   // next one.
   m_pendingMistake = null;
   m_engineAnalysisManager.cancelInFlightRateMoveRequest();
+  m_engineAnalysisManager.invalidatePrecompute();
+  m_isMouseInTheoryPlacementArea = false;
+  m_engineAnalysisManager.setPrecomputeBoardHoverDim(false);
   m_autoRewindIndex = null;
   m_engineDidAutoPause = null;
   m_mistakeGhostBoard = null;
@@ -515,9 +523,14 @@ function drawActivePiece() {
     if (isTheoryInPreviewPhase()) {
       return;
     }
-    // Hide the live cursor/landing ghosts while a mistake pause is active so
-    // they don't clutter the rewound stack + misplaced-piece ghost overlay.
-    if (m_engineDidAutoPause == null) {
+    // Hide the live cursor/landing ghosts while a mistake pause is active, or
+    // while the Adjustment Path SVG overlay is visible and the mouse is outside
+    // the playfield (plus its ~1-cell margin).
+    if (
+      m_engineDidAutoPause == null &&
+      (m_isMouseInTheoryPlacementArea ||
+        !m_engineAnalysisManager.isPrecomputeOverlayVisible())
+    ) {
       m_canvas.drawTheoryGhosts(
         m_currentPiece,
         m_theoryModeManager.getPlacement()
@@ -744,6 +757,9 @@ function startGame() {
   m_pendingMistake = null;
   m_mistakeGhostBoard = null;
   m_engineAnalysisManager.cancelInFlightRateMoveRequest();
+  m_engineAnalysisManager.invalidatePrecompute();
+  m_isMouseInTheoryPlacementArea = false;
+  m_engineAnalysisManager.setPrecomputeBoardHoverDim(false);
   saveSnapshotToHistory();
 
   if (GameSettings.isTheoryMode()) {
@@ -774,6 +790,7 @@ function startGame() {
     m_theoryModeManager.onNewPiece(m_currentPiece, getTheoryLookupContext());
   }
   drawActivePiece();
+  m_engineAnalysisManager.maybeAutoCalculateAdjustmentPath();
 }
 
 function triggerGameOver() {
@@ -823,6 +840,7 @@ function finishTurnAndSpawnNextPiece() {
       m_theoryModeManager.onNewPiece(m_currentPiece, getTheoryLookupContext());
     }
     drawActivePiece();
+    m_engineAnalysisManager.maybeAutoCalculateAdjustmentPath();
     // Fire any mistake pause that was queued while waiting for this
     // snapshot — its forward history entry is guaranteed to exist now.
     if (m_pendingMistake != null) {
@@ -1120,6 +1138,7 @@ export function G_MoveCurrentPieceDown() {
 function lockPiece() {
   // A fresh lock supersedes any mistake-ghost preview from an earlier pause.
   G_ClearPreviewBoard();
+  m_engineAnalysisManager.invalidatePrecompute();
   // Save the board before locking the piece
   m_engineAnalysisManager.snapshotBoard();
 
@@ -1209,6 +1228,7 @@ function loadSnapshotFromHistory() {
   // The board is about to change, so any mistake-ghost preview is stale.
   m_mistakeGhostBoard = null;
   G_ClearPreviewBoard();
+  m_engineAnalysisManager.invalidatePrecompute();
   const snapshotObj = m_historyManager.loadSnapshotFromHistory();
   let tempBoard, currentPieceId, nextPieceId, pieceReadIndex;
   if (snapshotObj !== null) {
@@ -1263,6 +1283,7 @@ function loadSnapshotFromHistory() {
     refreshScoreHUD();
     refreshStats();
     refreshPreGame();
+    m_engineAnalysisManager.maybeAutoCalculateAdjustmentPath();
   }
 }
 
@@ -1371,6 +1392,41 @@ export function G_ClearPreviewBoard() {
   m_canvas.clearPreviewBoard();
 }
 
+export function G_IsTheoryNextBoxHidden() {
+  return isTheoryNextBoxHidden();
+}
+
+export function G_IsTheoryTimedModeEnabled() {
+  return isTheoryTimedModeEnabled();
+}
+
+export function G_ApplyTheoryPlacement(rot, x, y) {
+  if (
+    !GameSettings.isTheoryMode() ||
+    m_gameState !== GameState.RUNNING ||
+    m_isPaused ||
+    !m_currentPiece ||
+    isTheoryInPreviewPhase()
+  ) {
+    return false;
+  }
+  const rotationList = m_currentPiece.rotationList;
+  const normRot =
+    ((rot % rotationList.length) + rotationList.length) % rotationList.length;
+  const tetromino = rotationList[normRot];
+  hideTheoryUnreachableToast();
+  placeTheoryPiece({
+    isValid: true,
+    isReachable: true,
+    rotationIndex: normRot,
+    tetromino,
+    x,
+    hoverY: y,
+    dropY: y,
+  });
+  return true;
+}
+
 function G_GetARE() {
   return m_ARE;
 }
@@ -1387,11 +1443,21 @@ gameContainer.addEventListener("mousemove", function (e) {
     !G_IsAiPlayerRunning()
   ) {
     m_theoryModeManager.recomputePlacement(m_currentPiece);
+    m_isMouseInTheoryPlacementArea =
+      m_theoryModeManager.isEventInPlacementArea(e);
+    m_engineAnalysisManager.setPrecomputeBoardHoverDim(
+      m_isMouseInTheoryPlacementArea
+    );
+  } else {
+    m_isMouseInTheoryPlacementArea = false;
+    m_engineAnalysisManager.setPrecomputeBoardHoverDim(false);
   }
 });
 
 gameContainer.addEventListener("mouseleave", function () {
   m_theoryModeManager.clearHover();
+  m_isMouseInTheoryPlacementArea = false;
+  m_engineAnalysisManager.setPrecomputeBoardHoverDim(false);
 });
 
 gameContainer.addEventListener("mousedown", function (e) {
@@ -1496,6 +1562,7 @@ document.getElementById("preset-edit-board").addEventListener("click", (e) => {
   if (m_aiPlayer) {
     m_aiPlayer.reset();
   }
+  m_engineAnalysisManager.invalidatePrecompute();
 
   m_level = GameSettings.getStartingLevel();
   m_lines = 0;
@@ -1517,6 +1584,7 @@ const loadRandomBoard = (e) => {
   if (m_aiPlayer) {
     m_aiPlayer.reset();
   }
+  m_engineAnalysisManager.invalidatePrecompute();
 
   m_level = GameSettings.getStartingLevel();
   m_lines = 0;
@@ -1598,6 +1666,7 @@ if (theoryNextBoxCheckbox) {
     prefs.theoryNextBoxEnabled = theoryNextBoxCheckbox.checked;
     saveUiPrefs(prefs);
     refreshTheoryUi();
+    m_engineAnalysisManager.refreshPrecomputeHighlight();
     e.target.blur();
   });
 }

@@ -320,7 +320,6 @@
   padding: 6px 14px;
   border-radius: 8px;
   background: #2f343c;
-  border: 1px solid rgba(255, 255, 255, 0.14);
   font-family: "Changa", sans-serif;
   font-size: 14px;
   line-height: 1.2;
@@ -438,6 +437,21 @@
   /* Must always match #main-canvas exactly so the overlay stacks aligned. */
   height: clamp(420px, calc(100vh - 380px), 840px);
   width: auto;
+}
+
+#precompute-overlay {
+  grid-area: 1 / 1;
+  /* Covers the 10-column playfield (cols 0..9 out of the 16-column canvas). */
+  width: 62.5%;
+  height: 100%;
+  pointer-events: none;
+  display: none;
+  z-index: 4;
+  transition: opacity 0.12s ease;
+}
+
+#precompute-overlay.board-hover-dim {
+  opacity: 0.25;
 }
 
 /* While the right drawer is docked, shrink the board if needed so that

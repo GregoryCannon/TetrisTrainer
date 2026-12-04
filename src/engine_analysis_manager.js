@@ -9,16 +9,25 @@ import {
   G_ClearPreviewBoard,
   G_GetGameState,
   GetIsPaused,
+  G_ApplyTheoryPlacement,
+  G_IsTheoryNextBoxHidden,
+  G_IsTheoryTimedModeEnabled,
 } from ".";
 import { NUM_COLUMN, NUM_ROW, SquareState, GameState } from "./constants";
 import { DecompressBoard, getUiPrefs, saveUiPrefs } from "./utils";
+import { isTheoryMode } from "./game_settings_manager";
+import { PrecomputeOverlay } from "./precompute_overlay";
 import {
-  getDASWallChargeAmount,
-  getDASTriggerThreshold,
-  isDASAlwaysCharged,
-  shouldSetDASChargeOnPieceStart,
-} from "./game_settings_manager";
+  PRECOMPUTE_PIECE_ORDER,
+  selectDistinctPhantoms,
+  getTargetPlacementForNextPiece,
+} from "./precompute_filter";
 
+const engineAnalysisRoot = document.getElementById("engine-analysis");
+const modeMoveListBtn = document.getElementById("engine-mode-move-list");
+const modeAdjustmentPathBtn = document.getElementById(
+  "engine-mode-adjustment-path"
+);
 const engineTable = document.getElementById("engine-grid");
 const inexhaustiveWarningContainer = document.getElementById(
   "inexhaustive-warning"
@@ -34,6 +43,12 @@ const nextPieceSelect = document.getElementById("engine-next-piece");
 const useNextCheckbox = document.getElementById("engine-use-next-checkbox");
 const tapSpeedSelect = document.getElementById("engine-tap-speed");
 const depthSelect = document.getElementById("engine-depth-select");
+const thinkingTimeSelect = document.getElementById("engine-thinking-time");
+const reactionTimeSelect = document.getElementById("engine-reaction-time");
+const adjAutoCalcCheckbox = document.getElementById(
+  "engine-adj-auto-calc-checkbox"
+);
+const precomputeOverlaySvg = document.getElementById("precompute-overlay");
 const backendErrorText = document.getElementById("engine-backend-error");
 const requestButton = document.getElementById("engine-calculate-button");
 const engineAutopauseCheckbox = document.getElementById(
@@ -423,19 +438,74 @@ function getSelectedAggressionLevel() {
   return AGGRESSION_LEVELS.indexOf(value) !== -1 ? value : null;
 }
 
-// DAS charge for engine requests: -1 = tap mode, or 0-16 = DAS mode holding that charge.
-function getSelectedDasCharge() {
-  if (isDASAlwaysCharged() || shouldSetDASChargeOnPieceStart()) {
-    // DAS is always charged / charges on piece spawn.
-    return getDASWallChargeAmount();
+const ANALYSIS_MODE_MOVE_LIST = "moveList";
+const ANALYSIS_MODE_ADJUSTMENT_PATH = "adjustmentPath";
+const ADJUSTMENT_PATH_PLAYOUT_LENGTH = 8;
+const MAX_DISTINCT_PHANTOMS = 6;
+
+// Unified input dropdown -> StackRabbit (dasCharge, inputFrameTimeline).
+// DAS options assume full starting charge (16) and map quicktap capability via
+// timeline ("X....." = no QT, "X.." = 8-high QT); tap speeds pass dasCharge -1.
+function getSelectedInputConfig() {
+  const raw = tapSpeedSelect != null ? tapSpeedSelect.value : "X.....";
+  if (raw === "das_no_qt") {
+    return {
+      dasCharge: 16,
+      inputFrameTimeline: "X.....",
+      label: "DAS (no QT)",
+    };
   }
-  // Standard DAS starts charged on the first piece.
-  return getDASTriggerThreshold();
+  if (raw === "das_qt") {
+    return {
+      dasCharge: 16,
+      inputFrameTimeline: "X..",
+      label: "DAS (with QT)",
+    };
+  }
+  const selectedOpt =
+    tapSpeedSelect != null && tapSpeedSelect.selectedIndex >= 0
+      ? tapSpeedSelect.options[tapSpeedSelect.selectedIndex]
+      : null;
+  return {
+    dasCharge: -1,
+    inputFrameTimeline: raw || "X.....",
+    label: selectedOpt ? selectedOpt.textContent : raw,
+  };
 }
 
-// Reaction time in frames; 0 = piece unplaced at reaction time.
+// Thinking time budget (ms) for timed tournament Adjustment Path queries.
+function getSelectedThinkingTimeMs() {
+  const parsed =
+    thinkingTimeSelect != null ? parseInt(thinkingTimeSelect.value, 10) : 3000;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 3000;
+}
+
+// Reaction time in frames (0..60); 60 = no adjustments (locks before reacting).
 function getSelectedReactionTime() {
-  return 0;
+  const parsed =
+    reactionTimeSelect != null ? parseInt(reactionTimeSelect.value, 10) : 18;
+  if (!Number.isFinite(parsed)) {
+    return 18;
+  }
+  return Math.max(0, Math.min(60, parsed));
+}
+
+function isAdjAutoCalcEnabled() {
+  return adjAutoCalcCheckbox != null && adjAutoCalcCheckbox.checked;
+}
+
+function isActiveTheoryPlacementAllowed() {
+  return (
+    isTheoryMode() && G_GetGameState() === GameState.RUNNING && !GetIsPaused()
+  );
+}
+
+function selectHasOption(selectEl, value) {
+  if (!selectEl || value == null) {
+    return false;
+  }
+  const strVal = String(value);
+  return Array.from(selectEl.options).some((opt) => opt.value === strVal);
 }
 
 // While the game is unpaused and gameplay is underway, hover previews on the
@@ -452,10 +522,28 @@ function isGameplayActive() {
   return isGameplayState && !GetIsPaused();
 }
 
-// Auto-analysis is meaningless without auto-pause (nothing pauses to analyze
-// after), so grey the toggle out while auto-pause is off. No-op when the
-//autopause checkbox is missing (stale HTML), leaving the toggle as-is.
-function syncAutoAnalyzeDisabledState() {
+// Grey out auto-pause + auto-analyze while Adjustment Path mode is selected
+// (auto-pause is Move List only), and grey out auto-analyze while auto-pause
+// is unchecked in Move List mode.
+function syncAutopauseControlsDisabledState(isAdjustmentPathMode) {
+  if (isAdjustmentPathMode) {
+    if (engineAutopauseCheckbox != null) {
+      engineAutopauseCheckbox.disabled = true;
+    }
+    if (engineAutopauseLevelSelect != null) {
+      engineAutopauseLevelSelect.disabled = true;
+    }
+    if (engineAutoAnalyzeCheckbox != null) {
+      engineAutoAnalyzeCheckbox.disabled = true;
+    }
+    return;
+  }
+  if (engineAutopauseCheckbox != null) {
+    engineAutopauseCheckbox.disabled = false;
+  }
+  if (engineAutopauseLevelSelect != null) {
+    engineAutopauseLevelSelect.disabled = false;
+  }
   if (engineAutoAnalyzeCheckbox != null && engineAutopauseCheckbox != null) {
     engineAutoAnalyzeCheckbox.disabled = !engineAutopauseCheckbox.checked;
   }
@@ -509,6 +597,13 @@ export function EngineAnalysisManager(board) {
   // and then when the request finishes we can compare the current value to
   // check for cancellations during the request.
   this.rateMoveRequestEpoch = 0;
+  // Epoch counter + queued auto-request flag for Adjustment Path precompute
+  // calls so manual placements or board edits cleanly supersede in-flight work.
+  this.precomputeRequestEpoch = 0;
+  this.pendingAutoPrecompute = false;
+  this.currentPrecomputeState = null;
+  this.precomputeOverlay = new PrecomputeOverlay(precomputeOverlaySvg);
+  this.analysisMode = ANALYSIS_MODE_MOVE_LIST;
   // Severity the current rating banner's low-depth check flagged (null when
   // no rating is active); names the mistake in Good/Brilliant descriptions.
   this.moveRatingInitialSeverity = null;
@@ -516,6 +611,50 @@ export function EngineAnalysisManager(board) {
   stackRabbitWorker.onmessage = this.onMessage.bind(this);
 
   requestButton.addEventListener("click", (e) => this.makeRequest());
+
+  const saveEngineTogglePrefs = () => {
+    const prefs = getUiPrefs();
+    prefs.engineAnalysisMode = this.analysisMode;
+    if (engineAutopauseCheckbox != null) {
+      prefs.engineAutopause = engineAutopauseCheckbox.checked;
+    }
+    if (engineAutoAnalyzeCheckbox != null) {
+      prefs.engineAutoAnalyze = engineAutoAnalyzeCheckbox.checked;
+    }
+    if (engineAutopauseLevelSelect != null) {
+      prefs.engineAutopauseLevel = engineAutopauseLevelSelect.value;
+    }
+    prefs.engineAggressionLevel = aggressionSelect.value;
+    if (tapSpeedSelect != null) {
+      prefs.engineInputMode = tapSpeedSelect.value;
+    }
+    if (thinkingTimeSelect != null) {
+      prefs.engineThinkingTime = thinkingTimeSelect.value;
+    }
+    if (reactionTimeSelect != null) {
+      prefs.engineReactionTime = reactionTimeSelect.value;
+    }
+    if (adjAutoCalcCheckbox != null) {
+      prefs.engineAdjAutoCalc = adjAutoCalcCheckbox.checked;
+    }
+    saveUiPrefs(prefs);
+  };
+
+  if (modeMoveListBtn != null) {
+    modeMoveListBtn.addEventListener("click", () => {
+      this.setAnalysisMode(ANALYSIS_MODE_MOVE_LIST);
+      saveEngineTogglePrefs();
+      modeMoveListBtn.blur();
+    });
+  }
+  if (modeAdjustmentPathBtn != null) {
+    modeAdjustmentPathBtn.addEventListener("click", () => {
+      this.setAnalysisMode(ANALYSIS_MODE_ADJUSTMENT_PATH);
+      saveEngineTogglePrefs();
+      modeAdjustmentPathBtn.blur();
+      this.maybeAutoCalculateAdjustmentPath();
+    });
+  }
 
   // Toggle for including the next piece in calculations. When re-enabled,
   // resync the dropdown with the latest known game piece.
@@ -526,21 +665,36 @@ export function EngineAnalysisManager(board) {
       if (e.target.checked && nextPieceSelect != null) {
         nextPieceSelect.value = this.nextPiece || "";
       }
+      this.refreshPrecomputeHighlight();
     });
   }
 
-  // Grey out auto-analysis while auto-pause is off (and track toggles).
-  syncAutoAnalyzeDisabledState();
-  if (engineAutopauseCheckbox != null) {
-    engineAutopauseCheckbox.addEventListener("change", () => {
-      syncAutoAnalyzeDisabledState();
+  if (nextPieceSelect != null) {
+    nextPieceSelect.addEventListener("change", () => {
+      this.refreshPrecomputeHighlight();
     });
   }
 
-  // Restore the saved toggle states (absent keys leave the HTML defaults:
-  // auto-pause off, auto-analyze on, pause level blunders), then keep them
-  // persisted on change.
+  if (curPieceSelect != null) {
+    curPieceSelect.addEventListener("change", () => {
+      if (
+        this.currentPrecomputeState != null &&
+        this.currentPrecomputeState.reqInfo.firstPiece !== curPieceSelect.value
+      ) {
+        this.invalidatePrecompute();
+      }
+    });
+  }
+
+  // Restore saved preferences (absent keys leave HTML defaults), then keep
+  // them persisted on change.
   const enginePrefs = getUiPrefs();
+  if (
+    enginePrefs.engineAnalysisMode === ANALYSIS_MODE_MOVE_LIST ||
+    enginePrefs.engineAnalysisMode === ANALYSIS_MODE_ADJUSTMENT_PATH
+  ) {
+    this.analysisMode = enginePrefs.engineAnalysisMode;
+  }
   if (engineAutopauseCheckbox != null && enginePrefs.engineAutopause != null) {
     engineAutopauseCheckbox.checked = enginePrefs.engineAutopause;
   }
@@ -558,36 +712,37 @@ export function EngineAnalysisManager(board) {
       enginePrefs.engineAutopauseLevel
     )
   ) {
-    // Only restore recognized levels; anything else (stale or corrupt pref)
-    // leaves the HTML default (blunders).
     engineAutopauseLevelSelect.value = enginePrefs.engineAutopauseLevel;
   }
   if (
     enginePrefs.engineAggressionLevel != null &&
     AGGRESSION_LEVELS.indexOf(enginePrefs.engineAggressionLevel) !== -1
   ) {
-    // Only restore recognized levels; anything else (stale or corrupt pref)
-    // leaves the HTML default (safe).
     aggressionSelect.value = enginePrefs.engineAggressionLevel;
   }
-  syncAutoAnalyzeDisabledState();
+  if (selectHasOption(tapSpeedSelect, enginePrefs.engineInputMode)) {
+    tapSpeedSelect.value = enginePrefs.engineInputMode;
+  }
+  if (selectHasOption(thinkingTimeSelect, enginePrefs.engineThinkingTime)) {
+    thinkingTimeSelect.value = enginePrefs.engineThinkingTime;
+  }
+  if (selectHasOption(reactionTimeSelect, enginePrefs.engineReactionTime)) {
+    reactionTimeSelect.value = enginePrefs.engineReactionTime;
+  }
+  if (
+    adjAutoCalcCheckbox != null &&
+    typeof enginePrefs.engineAdjAutoCalc === "boolean"
+  ) {
+    adjAutoCalcCheckbox.checked = enginePrefs.engineAdjAutoCalc;
+  }
 
-  const saveEngineTogglePrefs = function () {
-    const prefs = getUiPrefs();
-    if (engineAutopauseCheckbox != null) {
-      prefs.engineAutopause = engineAutopauseCheckbox.checked;
-    }
-    if (engineAutoAnalyzeCheckbox != null) {
-      prefs.engineAutoAnalyze = engineAutoAnalyzeCheckbox.checked;
-    }
-    if (engineAutopauseLevelSelect != null) {
-      prefs.engineAutopauseLevel = engineAutopauseLevelSelect.value;
-    }
-    prefs.engineAggressionLevel = aggressionSelect.value;
-    saveUiPrefs(prefs);
-  };
+  this.syncAnalysisModeUi();
+
   if (engineAutopauseCheckbox != null) {
-    engineAutopauseCheckbox.addEventListener("change", saveEngineTogglePrefs);
+    engineAutopauseCheckbox.addEventListener("change", () => {
+      syncAutopauseControlsDisabledState(this.isAdjustmentPathMode());
+      saveEngineTogglePrefs();
+    });
   }
   if (engineAutoAnalyzeCheckbox != null) {
     engineAutoAnalyzeCheckbox.addEventListener("change", saveEngineTogglePrefs);
@@ -599,7 +754,170 @@ export function EngineAnalysisManager(board) {
     );
   }
   aggressionSelect.addEventListener("change", saveEngineTogglePrefs);
+  if (tapSpeedSelect != null) {
+    tapSpeedSelect.addEventListener("change", saveEngineTogglePrefs);
+  }
+  if (thinkingTimeSelect != null) {
+    thinkingTimeSelect.addEventListener("change", saveEngineTogglePrefs);
+  }
+  if (reactionTimeSelect != null) {
+    reactionTimeSelect.addEventListener("change", saveEngineTogglePrefs);
+  }
+  if (adjAutoCalcCheckbox != null) {
+    adjAutoCalcCheckbox.addEventListener("change", (e) => {
+      saveEngineTogglePrefs();
+      if (adjAutoCalcCheckbox.checked) {
+        this.maybeAutoCalculateAdjustmentPath();
+      }
+      e.target.blur();
+    });
+  }
 }
+
+EngineAnalysisManager.prototype.isAdjustmentPathMode = function () {
+  return this.analysisMode === ANALYSIS_MODE_ADJUSTMENT_PATH;
+};
+
+EngineAnalysisManager.prototype.syncAnalysisModeUi = function () {
+  const isAdj = this.isAdjustmentPathMode();
+  if (engineAnalysisRoot != null) {
+    engineAnalysisRoot.classList.toggle("mode-adjustment-path", isAdj);
+  }
+  if (modeMoveListBtn != null) {
+    modeMoveListBtn.classList.toggle("active", !isAdj);
+    modeMoveListBtn.setAttribute("aria-selected", !isAdj ? "true" : "false");
+  }
+  if (modeAdjustmentPathBtn != null) {
+    modeAdjustmentPathBtn.classList.toggle("active", isAdj);
+    modeAdjustmentPathBtn.setAttribute(
+      "aria-selected",
+      isAdj ? "true" : "false"
+    );
+  }
+  syncAutopauseControlsDisabledState(isAdj);
+};
+
+EngineAnalysisManager.prototype.setAnalysisMode = function (mode) {
+  if (
+    mode !== ANALYSIS_MODE_MOVE_LIST &&
+    mode !== ANALYSIS_MODE_ADJUSTMENT_PATH
+  ) {
+    return;
+  }
+  if (this.analysisMode === mode) {
+    return;
+  }
+  this.analysisMode = mode;
+  this.invalidatePrecompute();
+  engineTable.innerHTML = "";
+  engineTable.onmouseleave = null;
+  inexhaustiveWarningContainer.style.display = "none";
+  backendErrorText.style.visibility = "hidden";
+  restoreMistakeGhostOrClear();
+  this.syncAnalysisModeUi();
+};
+
+EngineAnalysisManager.prototype.invalidatePrecompute = function () {
+  this.precomputeRequestEpoch += 1;
+  this.pendingAutoPrecompute = false;
+  const hadPrecompute = this.currentPrecomputeState != null;
+  this.currentPrecomputeState = null;
+  if (this.precomputeOverlay) {
+    this.precomputeOverlay.clear();
+  }
+  if (hadPrecompute && this.isAdjustmentPathMode()) {
+    engineTable.innerHTML = "";
+    engineTable.onmouseleave = null;
+  }
+};
+
+EngineAnalysisManager.prototype.setPrecomputeBoardHoverDim = function (dimmed) {
+  if (this.precomputeOverlay) {
+    this.precomputeOverlay.setBoardHoverDim(dimmed);
+  }
+};
+
+EngineAnalysisManager.prototype.isPrecomputeOverlayVisible = function () {
+  return this.precomputeOverlay != null && this.precomputeOverlay.isVisible();
+};
+
+EngineAnalysisManager.prototype.maybeAutoCalculateAdjustmentPath = function () {
+  if (
+    !this.isAdjustmentPathMode() ||
+    !isAdjAutoCalcEnabled() ||
+    !isActiveTheoryPlacementAllowed() ||
+    (typeof G_IsTheoryTimedModeEnabled === "function" &&
+      G_IsTheoryTimedModeEnabled())
+  ) {
+    return;
+  }
+  if (this.requestStartTime != null) {
+    // Queue a fresh auto-calculation as soon as the superseded in-flight
+    // worker call finishes.
+    this.pendingAutoPrecompute = true;
+    return;
+  }
+  this.makeRequest(false);
+};
+
+EngineAnalysisManager.prototype.getActiveHighlightNextPiece = function () {
+  if (!isNextPieceEnabled()) {
+    return null;
+  }
+  if (
+    typeof G_IsTheoryNextBoxHidden === "function" &&
+    G_IsTheoryNextBoxHidden()
+  ) {
+    return null;
+  }
+  const val = nextPieceSelect != null ? nextPieceSelect.value : "";
+  return val || null;
+};
+
+EngineAnalysisManager.prototype.renderPrecomputeOverlayForIndex = function (
+  index,
+  hoveredBranchKey = null
+) {
+  const state = this.currentPrecomputeState;
+  if (!state || !state.distinctPhantoms || !state.distinctPhantoms[index]) {
+    this.precomputeOverlay.clear();
+    return;
+  }
+  const entry = state.distinctPhantoms[index];
+  this.precomputeOverlay.render({
+    pieceId: state.reqInfo.firstPiece,
+    phantom: entry.phantom,
+    branches: entry.branches,
+    reactionTime: state.response.reactionTime,
+    activeNextPiece: this.getActiveHighlightNextPiece(),
+    hoveredBranchKey: hoveredBranchKey,
+  });
+};
+
+EngineAnalysisManager.prototype.refreshPrecomputeHighlight = function () {
+  const state = this.currentPrecomputeState;
+  if (!state || !this.isAdjustmentPathMode()) {
+    return;
+  }
+  const activeNext = this.getActiveHighlightNextPiece();
+  // Update branch pill highlights in the right panel without re-querying WASM.
+  const branchTags = engineTable.querySelectorAll(".phantom-branch-tag");
+  for (const tag of branchTags) {
+    const piecesStr = tag.getAttribute("data-pieces") || "";
+    const isActive =
+      activeNext != null && piecesStr.split(",").indexOf(activeNext) !== -1;
+    tag.classList.toggle("active", isActive);
+  }
+  const detailRows = engineTable.querySelectorAll("tr[data-piece]");
+  for (const tr of detailRows) {
+    const pieceId = tr.getAttribute("data-piece");
+    tr.classList.toggle(
+      "active-piece",
+      activeNext != null && pieceId === activeNext
+    );
+  }
+  this.renderPrecomputeOverlayForIndex(state.pinnedIndex);
+};
 
 EngineAnalysisManager.prototype.isAutoAnalyzeAfterPauseEnabled = function () {
   return isAutoAnalyzeAfterPauseEnabled();
@@ -615,25 +933,50 @@ EngineAnalysisManager.prototype.snapshotBoard = function () {
 // Handle receiving a message from the WASM worker
 EngineAnalysisManager.prototype.onMessage = function (event) {
   setEngineLoading(false);
+  if (requestButton != null) {
+    requestButton.disabled = false;
+  }
   const data = event.data;
   const elapsedMs = Date.now() - this.requestStartTime;
   this.requestStartTime = null;
   console.log(`Finished request in ${elapsedMs} ms`);
 
+  // Flush any queued Theory Mode auto-calculation after handling/dropping this response.
+  const shouldFlushPendingAuto = this.pendingAutoPrecompute;
+  this.pendingAutoPrecompute = false;
+
   if (data.error) {
-    console.log("Received error from WASM worker.");
-    console.error(data.error);
-    backendErrorText.style.visibility = "visible";
-    // Strip the backend's own "Error: " prefix; the header already says
-    // "Error loading analysis."
-    const backendMessage = data.error.replace(/^Error:\s*/, "");
-    backendErrorText.innerHTML =
-      "Error loading analysis:<br/>" + backendMessage;
-    engineTable.style.display = "none";
-    if (this.requestInfo.isMistakeValidation) {
-      // Validation failed (e.g. "player move not found"); drop the banner
-      // rather than leave it spinning with no verdict coming.
-      hideMoveRating();
+    if (
+      this.requestInfo.isPrecomputeRequest &&
+      (this.requestInfo.precomputeRequestEpoch !==
+        this.precomputeRequestEpoch ||
+        !this.isAdjustmentPathMode())
+    ) {
+      console.log("Dropping stale precompute error after cancellation.");
+    } else {
+      console.log("Received error from WASM worker.");
+      console.error(data.error);
+      backendErrorText.style.visibility = "visible";
+      // Strip the backend's own "Error: " prefix; the header already says
+      // "Error loading analysis."
+      const backendMessage = data.error.replace(/^Error:\s*/, "");
+      backendErrorText.innerHTML =
+        "Error loading analysis:<br/>" + backendMessage;
+      engineTable.style.display = "none";
+      if (this.requestInfo.isMistakeValidation) {
+        // Validation failed (e.g. "player move not found"); drop the banner
+        // rather than leave it spinning with no verdict coming.
+        hideMoveRating();
+      }
+    }
+  } else if (this.requestInfo.isPrecomputeRequest) {
+    if (
+      this.requestInfo.precomputeRequestEpoch !== this.precomputeRequestEpoch ||
+      !this.isAdjustmentPathMode()
+    ) {
+      console.log("Dropping stale precompute response after cancellation.");
+    } else {
+      this.loadPrecomputeResponse(this.requestInfo, data.result);
     }
   } else if (this.requestInfo.isRateRequest) {
     if (this.requestInfo.rateMoveRequestEpoch !== this.rateMoveRequestEpoch) {
@@ -707,6 +1050,10 @@ EngineAnalysisManager.prototype.onMessage = function (event) {
     }
     this.loadResponseCpp(this.requestInfo, parsedResult);
   }
+
+  if (shouldFlushPendingAuto) {
+    this.maybeAutoCalculateAdjustmentPath();
+  }
 };
 
 EngineAnalysisManager.prototype.updatePieces = function (
@@ -728,8 +1075,11 @@ EngineAnalysisManager.prototype.makeRequest = async function (
   secondBoardOverride,
   isMistakeValidation
 ) {
-  if (isRateRequest && !engineAutopauseCheckbox.checked) {
-    // Skip this request due to the settingn being disabled.
+  if (
+    isRateRequest &&
+    (this.isAdjustmentPathMode() || !engineAutopauseCheckbox.checked)
+  ) {
+    // Skip rating in Adjustment Path mode or when auto-pause is off.
     return;
   }
 
@@ -742,7 +1092,11 @@ EngineAnalysisManager.prototype.makeRequest = async function (
     return;
   }
 
+  const isPrecomputeRequest =
+    !isRateRequest && !isMistakeValidation && this.isAdjustmentPathMode();
+
   const isHybridRequest =
+    !isPrecomputeRequest &&
     isNextPieceEnabled() &&
     nextPieceSelect.value != null &&
     nextPieceSelect.value != "";
@@ -779,22 +1133,36 @@ EngineAnalysisManager.prototype.makeRequest = async function (
 
   const curPiece = curPieceSelect.value;
   const nextPiece = isHybridRequest ? nextPieceSelect.value : "-1";
-  const tapSpeed = tapSpeedSelect.value;
-  let depthChoice = depthSelect.value.split("x");
-  const requestType = isRateRequest
-    ? "rateMove"
-    : isHybridRequest
-    ? "getTopMovesHybrid"
-    : "getTopMoves";
+  const inputConfig = getSelectedInputConfig();
 
-  // Hardcode to disable depth >3 on automatic requests
-  if (isRateRequest && depthChoice[1] > 3) {
-    depthChoice = [343, 3]; // Exhaustive at depth 3
+  let requestType;
+  let playoutCount;
+  let playoutLength;
+  let pruningBreadth;
+  let reactionTime;
+
+  if (isPrecomputeRequest) {
+    requestType = "precomputeJson";
+    playoutCount = getSelectedThinkingTimeMs();
+    playoutLength = ADJUSTMENT_PATH_PLAYOUT_LENGTH;
+    pruningBreadth = -2;
+    reactionTime = getSelectedReactionTime();
+  } else {
+    let depthChoice = depthSelect.value.split("x");
+    requestType = isRateRequest
+      ? "rateMove"
+      : isHybridRequest
+      ? "getTopMovesHybrid"
+      : "getTopMoves";
+    // Hardcode to disable depth >3 on automatic requests
+    if (isRateRequest && depthChoice[1] > 3) {
+      depthChoice = [343, 3]; // Exhaustive at depth 3
+    }
+    playoutCount = parseInt(depthChoice[0], 10);
+    playoutLength = parseInt(depthChoice[1], 10);
+    pruningBreadth = 12;
+    reactionTime = 0;
   }
-  const playoutCount = parseInt(depthChoice[0]);
-  const playoutLength = parseInt(depthChoice[1]);
-
-  console.log("depth choice", depthChoice);
 
   // Save info about the request to refer to later
   this.requestInfo = {
@@ -802,9 +1170,16 @@ EngineAnalysisManager.prototype.makeRequest = async function (
     secondPiece: nextPiece,
     playoutCount: playoutCount,
     playoutLength: playoutLength,
-    isExhaustive: playoutCount == Math.pow(7, playoutLength),
+    isExhaustive:
+      !isPrecomputeRequest && playoutCount == Math.pow(7, playoutLength),
     isHybrid: !isRateRequest && isHybridRequest,
     isRateRequest: isRateRequest,
+    isPrecomputeRequest: isPrecomputeRequest,
+    precomputeRequestEpoch: isPrecomputeRequest
+      ? this.precomputeRequestEpoch
+      : null,
+    inputLabel: inputConfig.label,
+    reactionTime: reactionTime,
     // History position captured when the rate request is sent. This is the
     // start-of-piece snapshot of the piece being rated, used to rewind to it
     // if the rating comes back as a mistake.
@@ -838,17 +1213,17 @@ EngineAnalysisManager.prototype.makeRequest = async function (
   const params = {
     level: Math.max(GetLevel() || 0, 18),
     lines: GetLines() || 0,
-    inputFrameTimeline: tapSpeed,
+    inputFrameTimeline: inputConfig.inputFrameTimeline,
     currentPiece: curPiece,
     nextPiece: nextPiece,
     board: boardStr,
     secondBoard: boardAfterStr,
     playoutLength: playoutLength,
     playoutCount: playoutCount,
-    pruningBreadth: 12,
+    pruningBreadth: pruningBreadth,
     aggressionLevel: getSelectedAggressionLevel(),
-    dasCharge: getSelectedDasCharge(),
-    reactionTime: getSelectedReactionTime(),
+    dasCharge: inputConfig.dasCharge,
+    reactionTime: reactionTime,
   };
 
   // HOTFIX FOR LEVEL 28
@@ -858,23 +1233,380 @@ EngineAnalysisManager.prototype.makeRequest = async function (
   }
 
   if (!isRateRequest) {
-    // Temporarily disable the button to prevent spamming
     requestButton.disabled = true;
-    setTimeout(() => {
-      requestButton.disabled = false;
-    }, 2000);
 
     // Grey out the old results and show the spinner while this computes
     setEngineLoading(true);
 
     // Reset focus (so pressing 'enter' doesn't make subsequent requests)
-    document.activeElement.blur();
+    if (document.activeElement) {
+      document.activeElement.blur();
+    }
   }
 
   // Actually make the call to the WASM worker
   this.requestStartTime = Date.now();
   const command = [requestType, params];
   stackRabbitWorker.postMessage(command);
+};
+
+// Formats a StackRabbit controller input sequence for compact display by
+// stripping trailing ARE (`*`) / line-clear (`^`) frames and trailing idle
+// wait dots (`.`), keeping all active timing frames intact.
+function formatDisplayInputSequence(seq) {
+  if (!seq) {
+    return "—";
+  }
+  const active = seq.replace(/[*^]+$/, "").replace(/\.+$/, "");
+  return active.length > 0 ? active : "(none)";
+}
+
+/** Loads a `precomputeJson` Adjustment Path response into the panel + SVG overlay. */
+EngineAnalysisManager.prototype.loadPrecomputeResponse = function (
+  reqInfo,
+  response
+) {
+  engineTable.innerHTML = "";
+  restoreMistakeGhostOrClear();
+  backendErrorText.style.visibility = "hidden";
+  inexhaustiveWarningContainer.style.display = "none";
+  engineTable.style.display = "block";
+
+  if (!response || response.noLegalMoves || !Array.isArray(response.phantoms)) {
+    this.currentPrecomputeState = null;
+    this.precomputeOverlay.clear();
+    const empty = document.createElement("div");
+    empty.classList.add("adj-plan-empty");
+    empty.textContent = "No legal placements found for this position.";
+    engineTable.appendChild(empty);
+    return;
+  }
+
+  const distinctPhantoms = selectDistinctPhantoms(
+    response.phantoms,
+    MAX_DISTINCT_PHANTOMS
+  );
+  if (distinctPhantoms.length === 0) {
+    this.currentPrecomputeState = null;
+    this.precomputeOverlay.clear();
+    const empty = document.createElement("div");
+    empty.classList.add("adj-plan-empty");
+    empty.textContent = "No valid adjustment plans available.";
+    engineTable.appendChild(empty);
+    return;
+  }
+
+  this.currentPrecomputeState = {
+    reqInfo,
+    response,
+    distinctPhantoms,
+    pinnedIndex: 0,
+  };
+
+  const canClickToPlay = isActiveTheoryPlacementAllowed();
+  const activeNext = this.getActiveHighlightNextPiece();
+  const pieceId = reqInfo.firstPiece;
+  const rtText =
+    response.reactionTime >= 60
+      ? "No adj"
+      : response.reactionTime === 0
+      ? "0f instant"
+      : `${response.reactionTime}f`;
+
+  const headerWrap = document.createElement("div");
+  headerWrap.classList.add("adj-plan-header");
+  const headerTop = document.createElement("div");
+  headerTop.classList.add("adj-plan-header-top");
+  const titleEl = document.createElement("h4");
+  titleEl.classList.add("engine-section-title");
+  titleEl.textContent = "Adjustment Plans";
+  const hintEl = document.createElement("span");
+  hintEl.classList.add("adj-plan-hint");
+  hintEl.textContent = canClickToPlay
+    ? "Hover preview · Click to play"
+    : "Hover or click to inspect";
+  headerTop.appendChild(titleEl);
+  headerTop.appendChild(hintEl);
+  const subEl = document.createElement("div");
+  subEl.classList.add("adj-plan-subtitle");
+  subEl.textContent = `${rtText} · ${reqInfo.inputLabel}`;
+  headerWrap.appendChild(headerTop);
+  headerWrap.appendChild(subEl);
+  engineTable.appendChild(headerWrap);
+
+  const topScore = distinctPhantoms[0].phantom.weightedAvg;
+  const cardEls = [];
+
+  engineTable.onmouseleave = () => {
+    if (this.currentPrecomputeState) {
+      this.renderPrecomputeOverlayForIndex(
+        this.currentPrecomputeState.pinnedIndex
+      );
+    }
+  };
+
+  distinctPhantoms.forEach((entry, idx) => {
+    const { phantom, branches } = entry;
+    const card = document.createElement("div");
+    card.classList.add("phantom-card");
+    if (idx === 0) {
+      card.classList.add("pinned");
+    }
+    cardEls.push(card);
+
+    // Left rank band
+    const rankEl = document.createElement("div");
+    rankEl.classList.add("move-rank");
+    rankEl.textContent = String(idx + 1);
+    card.appendChild(rankEl);
+
+    // Center content
+    const body = document.createElement("div");
+    body.classList.add("phantom-card-body");
+
+    const topRow = document.createElement("div");
+    topRow.classList.add("phantom-card-top");
+
+    const cardTitle = document.createElement("div");
+    cardTitle.classList.add("phantom-card-title");
+    if (phantom.default != null) {
+      const defNotation = getNotatedMoveCpp(
+        pieceId,
+        phantom.default.rot,
+        phantom.default.x - 3
+      );
+      cardTitle.textContent =
+        phantom.midair != null ? `Default ${defNotation}` : defNotation;
+    } else {
+      cardTitle.textContent = `${pieceId} (0f instant)`;
+    }
+    topRow.appendChild(cardTitle);
+
+    const expandBtn = document.createElement("button");
+    expandBtn.type = "button";
+    expandBtn.classList.add("phantom-expand-btn");
+    expandBtn.textContent = "Details";
+    topRow.appendChild(expandBtn);
+
+    body.appendChild(topRow);
+
+    // Branch rows (stacked vertically; flush hitboxes avoid hover flicker across gaps)
+    const branchesWrap = document.createElement("div");
+    branchesWrap.classList.add("phantom-card-branches");
+    branchesWrap.addEventListener("mouseleave", () => {
+      if (isGameplayActive() && !isTheoryMode()) {
+        return;
+      }
+      this.renderPrecomputeOverlayForIndex(idx, null);
+    });
+    for (const branch of branches) {
+      const rowHitbox = document.createElement("div");
+      rowHitbox.classList.add("phantom-branch-row");
+
+      const tag = document.createElement("div");
+      tag.classList.add("phantom-branch-tag");
+      tag.setAttribute("data-pieces", branch.pieces.join(","));
+      if (activeNext != null && branch.pieces.indexOf(activeNext) !== -1) {
+        tag.classList.add("active");
+      }
+      const piecesSpan = document.createElement("span");
+      piecesSpan.classList.add("phantom-branch-pieces");
+      piecesSpan.textContent =
+        branch.pieces.length === 7 ? "ALL" : branch.pieces.join(",");
+      const moveSpan = document.createElement("span");
+      moveSpan.classList.add("phantom-branch-move");
+      moveSpan.textContent = getNotatedMoveCpp(
+        pieceId,
+        branch.rot,
+        branch.x - 3
+      );
+      tag.appendChild(piecesSpan);
+      tag.appendChild(moveSpan);
+      rowHitbox.appendChild(tag);
+
+      rowHitbox.addEventListener("mouseenter", () => {
+        if (isGameplayActive() && !isTheoryMode()) {
+          return;
+        }
+        this.renderPrecomputeOverlayForIndex(idx, branch.key);
+      });
+
+      branchesWrap.appendChild(rowHitbox);
+    }
+    body.appendChild(branchesWrap);
+    card.appendChild(body);
+
+    // Right score band
+    const scoreEl = document.createElement("div");
+    scoreEl.classList.add("phantom-card-score");
+    const scoreDelta = topScore - phantom.weightedAvg;
+    scoreEl.style.background = getScoreColor(scoreDelta, topScore);
+    scoreEl.textContent = phantom.weightedAvg.toFixed(1);
+    card.appendChild(scoreEl);
+    engineTable.appendChild(card);
+
+    // Expandable per-piece detail breakdown (including input sequences)
+    const detailPanel = document.createElement("div");
+    detailPanel.classList.add("phantom-detail-panel");
+
+    if (phantom.midair && phantom.midair.inputSequence) {
+      const preSeqRow = document.createElement("div");
+      preSeqRow.classList.add("phantom-pre-seq");
+      const preLabel = document.createElement("span");
+      preLabel.classList.add("phantom-pre-seq-label");
+      const frameCount =
+        phantom.midair.frameIndex != null
+          ? phantom.midair.frameIndex
+          : response.reactionTime;
+      preLabel.textContent = `Pre-${frameCount}f:`;
+      const preCode = document.createElement("code");
+      preCode.classList.add("phantom-seq-code");
+      preCode.textContent = formatDisplayInputSequence(
+        phantom.midair.inputSequence
+      );
+      preCode.title = phantom.midair.inputSequence;
+      preSeqRow.appendChild(preLabel);
+      preSeqRow.appendChild(preCode);
+      detailPanel.appendChild(preSeqRow);
+    } else if (phantom.default && phantom.default.inputSequence) {
+      const defSeqRow = document.createElement("div");
+      defSeqRow.classList.add("phantom-pre-seq");
+      const defLabel = document.createElement("span");
+      defLabel.classList.add("phantom-pre-seq-label");
+      defLabel.textContent = "Inputs:";
+      const defCode = document.createElement("code");
+      defCode.classList.add("phantom-seq-code");
+      defCode.textContent = formatDisplayInputSequence(
+        phantom.default.inputSequence
+      );
+      defCode.title = phantom.default.inputSequence;
+      defSeqRow.appendChild(defLabel);
+      defSeqRow.appendChild(defCode);
+      detailPanel.appendChild(defSeqRow);
+    }
+
+    const table = document.createElement("table");
+    table.classList.add("phantom-detail-table");
+    const thead = document.createElement("thead");
+    thead.innerHTML = response.useDas
+      ? '<tr><th>Next</th><th>Move / Inputs</th><th class="num">Score</th><th class="num">DAS</th></tr>'
+      : '<tr><th>Next</th><th>Move / Inputs</th><th class="num">Score</th></tr>';
+    table.appendChild(thead);
+    const tbody = document.createElement("tbody");
+    for (const p of PRECOMPUTE_PIECE_ORDER) {
+      const pb = phantom.byPiece ? phantom.byPiece[p] : null;
+      const tr = document.createElement("tr");
+      tr.setAttribute("data-piece", p);
+      if (activeNext != null && p === activeNext) {
+        tr.classList.add("active-piece");
+      }
+
+      const tdPiece = document.createElement("td");
+      tdPiece.textContent = p;
+
+      const tdMove = document.createElement("td");
+      const moveLine = document.createElement("div");
+      moveLine.textContent = pb
+        ? getNotatedMoveCpp(pieceId, pb.rot, pb.x - 3) +
+          (pb.linesCleared > 0 ? ` (+${pb.linesCleared}L)` : "")
+        : "—";
+      tdMove.appendChild(moveLine);
+      if (pb && pb.inputSequence) {
+        const seqLine = document.createElement("div");
+        seqLine.classList.add("phantom-detail-seq");
+        seqLine.textContent = formatDisplayInputSequence(pb.inputSequence);
+        seqLine.title = pb.inputSequence;
+        tdMove.appendChild(seqLine);
+      }
+
+      const tdScore = document.createElement("td");
+      tdScore.classList.add("num");
+      tdScore.textContent =
+        pb && Number.isFinite(pb.totalValue) ? pb.totalValue.toFixed(1) : "—";
+
+      tr.appendChild(tdPiece);
+      tr.appendChild(tdMove);
+      tr.appendChild(tdScore);
+      if (response.useDas) {
+        const tdDas = document.createElement("td");
+        tdDas.classList.add("num");
+        tdDas.textContent = pb ? `${pb.dasChargeAfter}` : "—";
+        tr.appendChild(tdDas);
+      }
+
+      if (pb) {
+        const branchKey = pb.key || `${pb.rot}|${pb.x}|${pb.y}`;
+        tr.classList.add("hoverable-detail-row");
+        tr.addEventListener("mouseenter", () => {
+          if (isGameplayActive() && !isTheoryMode()) {
+            return;
+          }
+          this.renderPrecomputeOverlayForIndex(idx, branchKey);
+        });
+        tr.addEventListener("mouseleave", () => {
+          if (isGameplayActive() && !isTheoryMode()) {
+            return;
+          }
+          this.renderPrecomputeOverlayForIndex(
+            this.currentPrecomputeState
+              ? this.currentPrecomputeState.pinnedIndex
+              : idx,
+            null
+          );
+        });
+      }
+
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    detailPanel.appendChild(table);
+    engineTable.appendChild(detailPanel);
+
+    expandBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const isOpen = detailPanel.classList.toggle("open");
+      expandBtn.textContent = isOpen ? "Hide" : "Details";
+    });
+
+    card.addEventListener("mouseenter", () => {
+      // Allow hover preview in Theory Mode (no gravity), Edit/Random Board, or
+      // while paused; suppress during live falling standard gameplay.
+      if (isGameplayActive() && !isTheoryMode()) {
+        return;
+      }
+      this.renderPrecomputeOverlayForIndex(idx);
+    });
+
+    card.addEventListener("mouseleave", () => {
+      if (this.currentPrecomputeState) {
+        this.renderPrecomputeOverlayForIndex(
+          this.currentPrecomputeState.pinnedIndex
+        );
+      }
+    });
+
+    card.addEventListener("click", () => {
+      if (!this.currentPrecomputeState) {
+        return;
+      }
+      if (isActiveTheoryPlacementAllowed()) {
+        const targetNext = this.nextPiece || this.getActiveHighlightNextPiece();
+        const target = getTargetPlacementForNextPiece(phantom, targetNext);
+        if (target && typeof G_ApplyTheoryPlacement === "function") {
+          G_ApplyTheoryPlacement(target.rot, target.x, target.y);
+          return;
+        }
+      }
+      if (this.currentPrecomputeState) {
+        this.currentPrecomputeState.pinnedIndex = idx;
+        cardEls.forEach((el, i) => el.classList.toggle("pinned", i === idx));
+        this.renderPrecomputeOverlayForIndex(idx);
+      }
+    });
+  });
+
+  // Automatically display the #1 phantom plan on the board overlay.
+  this.renderPrecomputeOverlayForIndex(0);
 };
 
 /** Loads the SR2.0 engine response into the UI */

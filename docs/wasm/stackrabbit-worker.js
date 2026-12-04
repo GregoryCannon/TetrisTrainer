@@ -45,9 +45,12 @@ function parseBackendJson(rawRes, methodName) {
 }
 
 function getStackRabbitArgString(args) {
-  // Make playouts exhaustive for small lengths
+  const pruningBreadth =
+    args.pruningBreadth != null ? args.pruningBreadth : 12;
+  // Make playouts exhaustive for small lengths (non-tournament modes only;
+  // negative pruningBreadth uses playoutCount as a total playout or ms budget).
   const playoutCount =
-    args.playoutLength <= 3
+    pruningBreadth >= 0 && args.playoutLength <= 3
       ? Math.pow(7, args.playoutLength)
       : args.playoutCount;
   const currentPieceIndex = SR_PIECES_INDEXES[args.currentPiece];
@@ -70,7 +73,7 @@ function getStackRabbitArgString(args) {
   // when omitted) for the aggression level that follows it to parse, so both
   // are always appended together. The aggression level defaults to "safe".
   fieldsToJoin.push(
-    args.pruningBreadth != null ? args.pruningBreadth : 12,
+    pruningBreadth,
     args.aggressionLevel != null ? args.aggressionLevel : "safe"
   );
 
@@ -121,6 +124,11 @@ const API = {
     console.log("Request string:", getStackRabbitArgString(args));
     const rawRes = Module.rateMove(getStackRabbitArgString(args));
     return parseBackendJson(rawRes, "rateMove");
+  },
+  precomputeJson: (args) => {
+    const preArgs = Object.assign({}, args, { nextPiece: -1 });
+    const rawRes = Module.precomputeJson(getStackRabbitArgString(preArgs));
+    return parseBackendJson(rawRes, "precomputeJson");
   },
 };
 

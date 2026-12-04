@@ -2,9 +2,10 @@ const mainCanvas = document.getElementById("main-canvas");
 
 import { SQUARE_SIZE, SquareState } from "./constants.js";
 
-export function BoardEditManager(board, canvas) {
+export function BoardEditManager(board, canvas, onBoardEdited) {
   this.board = board;
   this.canvas = canvas;
+  this.onBoardEdited = onBoardEdited || null;
   this.mouseIsDown = false;
   this.squaresToggled = new Set();
   this.dragMode = DragMode.NONE;
@@ -46,6 +47,9 @@ BoardEditManager.prototype.toggleCell = function (r, c) {
       : SquareState.EMPTY;
   this.canvas.drawBoard();
   this.canvas.drawCurrentPiece();
+  if (this.onBoardEdited) {
+    this.onBoardEdited();
+  }
 };
 
 BoardEditManager.prototype.onMouseDown = function (event) {

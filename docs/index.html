@@ -1,6 +1,7 @@
 <html>
 
 <head>
+    <meta charset="utf-8">
     <meta http-equiv="Content-Security-Policy" content="upgrade-insecure-requests">
     <title>NES Tetris Trainer</title>
     <link href="https://fonts.googleapis.com/css2?family=Changa:wght@400;500&family=Press+Start+2P&display=swap"
@@ -229,6 +230,7 @@
                         </div>
                         <canvas id="main-canvas" width="500" height="560"></canvas>
                         <canvas id="preview-canvas" width="500" height="560"></canvas>
+                        <svg id="precompute-overlay" viewBox="0 0 240 480" aria-hidden="true"></svg>
                     </div>
 
                     <button class="button-primary" id="random-board-reset-button">
@@ -303,6 +305,12 @@
                 <h2>StackRabbit Analysis</h2>
 
                 <div id="engine-analysis">
+                    <div id="engine-mode-toggle" role="tablist" aria-label="Analysis mode">
+                        <button type="button" id="engine-mode-move-list" class="engine-mode-btn active"
+                            role="tab" aria-selected="true">Move List</button>
+                        <button type="button" id="engine-mode-adjustment-path" class="engine-mode-btn"
+                            role="tab" aria-selected="false">Adjustment Path</button>
+                    </div>
                     <div id="ai-player-container" style="display: none;">
                         <input id="ai-player-checkbox" type="checkbox">
                         <span>AI Player</span>
@@ -328,6 +336,10 @@
                     <div id="engine-auto-analyze">
                         <input id="engine-auto-analyze-checkbox" type="checkbox" checked>
                         <span>Auto-analyze after pause</span>
+                    </div>
+                    <div id="engine-adj-auto-calc" class="adjustment-path-only">
+                        <input id="engine-adj-auto-calc-checkbox" type="checkbox">
+                        <span>Auto-calculate in Theory Mode</span>
                     </div>
                     <hr id="engine-section-divider">
                     <div id="engine-config">
@@ -357,26 +369,42 @@
                                     <option value="Z">Z</option>
                                 </select>
                             </span>
-                            <span>Input Speed: </span>
+                            <span>Input: </span>
                             <select id="engine-tap-speed">
+                                <option value="das_no_qt">DAS (no QT)</option>
+                                <option value="das_qt">DAS (with QT)</option>
                                 <option value="X....." selected>10 Hz</option>
                                 <option value="X.....X....X....">11 Hz</option>
-                                <option value="X....">12 hz</option>
-                                <!-- <option value="X....X...">13 Hz</option> -->
-                                <!-- <option value="X....X...X...">13.5 Hz</option> -->
-                                <!-- <option value="X....X...X...X...">14 Hz</option> -->
+                                <option value="X....">12 Hz</option>
                                 <option value="X...">15 Hz</option>
                                 <option value="X..">20 Hz</option>
                                 <option value="X..X.">24 Hz</option>
                                 <option value="X.">30 Hz</option>
                             </select>
-                            <span>Depth: </span>
-                            <select id="engine-depth-select">
+                            <span class="move-list-only">Depth: </span>
+                            <select id="engine-depth-select" class="move-list-only">
                                 <option value="7x1">Shallow (1)</option>
                                 <option value="49x2">Fast (2)</option>
                                 <option value="343x3">Medium (3)</option>
                                 <option value="1500x6" selected>High-Depth (6)</option>
                                 <option value="3000x10">Deepest (10)</option>
+                            </select>
+                            <span class="adjustment-path-only">Thinking Time: </span>
+                            <select id="engine-thinking-time" class="adjustment-path-only">
+                                <option value="1000">1 second</option>
+                                <option value="3000" selected>3 seconds</option>
+                                <option value="10000">10 seconds</option>
+                            </select>
+                            <span class="adjustment-path-only">Reaction: </span>
+                            <select id="engine-reaction-time" class="adjustment-path-only">
+                                <option value="0">0f (instant)</option>
+                                <option value="12">12f (200ms)</option>
+                                <option value="15">15f (250ms)</option>
+                                <option value="18" selected>18f (300ms)</option>
+                                <option value="21">21f (350ms)</option>
+                                <option value="24">24f (400ms)</option>
+                                <option value="30">30f (500ms)</option>
+                                <option value="60">No adjustments</option>
                             </select>
                             <span>Aggression: </span>
                             <select id="engine-aggression-select">
@@ -384,15 +412,6 @@
                                 <option value="aggro">Aggressive</option>
                                 <option value="hyper">Hyper-aggressive</option>
                             </select>
-                            <!-- <span>Reaction: </span>
-                            <select id="engine-reaction-time">
-                                <option value="0">0ms</option>
-                                <option value="18">300ms</option>
-                                <option value="21">350ms</option>
-                                <option selected value="24">400ms</option>
-                                <option value="30">500ms</option>
-                                <option value="99">infinite</option>
-                            </select> -->
                         </div>
                         <div id="engine-calculate-row">
                             <button class="button-primary" id="engine-calculate-button">Calculate</button>
