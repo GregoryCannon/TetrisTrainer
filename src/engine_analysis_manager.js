@@ -19,8 +19,12 @@ import { isTheoryMode } from "./game_settings_manager";
 import { PrecomputeOverlay } from "./precompute_overlay";
 import {
   PRECOMPUTE_PIECE_ORDER,
+  groupPhantomBranches,
   selectDistinctPhantoms,
   getTargetPlacementForNextPiece,
+  resolveBestNoAdjPhantom,
+  buildNoAdjOnlyEntry,
+  findMatchingPhantomIndex,
 } from "./precompute_filter";
 
 const engineAnalysisRoot = document.getElementById("engine-analysis");
@@ -931,16 +935,17 @@ EngineAnalysisManager.prototype.renderPrecomputeOverlayForIndex = function (
   hoveredBranchKey = null
 ) {
   const state = this.currentPrecomputeState;
-  if (
-    isMainMenuActive() ||
-    !state ||
-    !state.distinctPhantoms ||
-    !state.distinctPhantoms[index]
-  ) {
+  const entries = state && (state.overlayEntries || state.distinctPhantoms);
+  if (isMainMenuActive() || !state || !entries || !entries[index]) {
     this.precomputeOverlay.clear();
     return;
   }
-  const entry = state.distinctPhantoms[index];
+  if (Array.isArray(state.cardEls)) {
+    state.cardEls.forEach((el, i) =>
+      el.classList.toggle("active-preview", i === index)
+    );
+  }
+  const entry = entries[index];
   this.precomputeOverlay.render({
     pieceId: state.reqInfo.firstPiece,
     phantom: entry.phantom,
@@ -1341,7 +1346,9 @@ EngineAnalysisManager.prototype.loadPrecomputeResponse = function (
 
   const distinctPhantoms = selectDistinctPhantoms(
     response.phantoms,
-    MAX_DISTINCT_PHANTOMS
+    MAX_DISTINCT_PHANTOMS,
+    2,
+    reqInfo.firstPiece
   );
   if (distinctPhantoms.length === 0) {
     this.currentPrecomputeState = null;
@@ -1353,16 +1360,71 @@ EngineAnalysisManager.prototype.loadPrecomputeResponse = function (
     return;
   }
 
+  const pieceId = reqInfo.firstPiece;
+  const bestNoAdj = resolveBestNoAdjPhantom(response);
+  let matchingRankedIdx =
+    bestNoAdj != null
+      ? findMatchingPhantomIndex(distinctPhantoms, bestNoAdj)
+      : -1;
+
+  // Never prune the "Adj from NNB" phantom out of the ranked list: if it is
+  // not already represented (by mid-air state or identical 7-piece placements),
+  // force-include it in descending weightedAvg order so it always appears with
+  // the "= Adj from NNB" badge.
+  if (
+    bestNoAdj != null &&
+    matchingRankedIdx === -1 &&
+    bestNoAdj.midair != null &&
+    Number.isFinite(bestNoAdj.weightedAvg)
+  ) {
+    const nnbBranches = groupPhantomBranches(bestNoAdj);
+    if (nnbBranches.length > 0) {
+      let insertIdx = distinctPhantoms.length;
+      for (let i = 1; i < distinctPhantoms.length; i++) {
+        if (bestNoAdj.weightedAvg > distinctPhantoms[i].phantom.weightedAvg) {
+          insertIdx = i;
+          break;
+        }
+      }
+      distinctPhantoms.splice(insertIdx, 0, {
+        phantom: bestNoAdj,
+        branches: nnbBranches,
+        outcomeTuple: null,
+      });
+      matchingRankedIdx = insertIdx;
+    }
+  }
+
+  const baselineCards = [];
+  if (bestNoAdj != null) {
+    const noAdjOnlyEntry = buildNoAdjOnlyEntry(bestNoAdj);
+    if (noAdjOnlyEntry != null) {
+      baselineCards.push({
+        entry: noAdjOnlyEntry,
+        titleText: "NNB move (no adj)",
+        subtitleText: null,
+        isNoAdjOnly: true,
+      });
+    }
+  }
+
+  const overlayEntries = distinctPhantoms.concat(
+    baselineCards.map((b) => b.entry)
+  );
+
+  const cardEls = [];
+
   this.currentPrecomputeState = {
     reqInfo,
     response,
     distinctPhantoms,
+    overlayEntries,
+    cardEls,
     pinnedIndex: 0,
   };
 
   const canClickToPlay = isActiveTheoryPlacementAllowed();
   const activeNext = this.getActiveHighlightNextPiece();
-  const pieceId = reqInfo.firstPiece;
   const rtText =
     response.reactionTime >= 60
       ? "No adj"
@@ -1392,7 +1454,6 @@ EngineAnalysisManager.prototype.loadPrecomputeResponse = function (
   engineTable.appendChild(headerWrap);
 
   const topScore = distinctPhantoms[0].phantom.weightedAvg;
-  const cardEls = [];
 
   engineTable.onmouseleave = () => {
     if (this.currentPrecomputeState) {
@@ -1402,19 +1463,41 @@ EngineAnalysisManager.prototype.loadPrecomputeResponse = function (
     }
   };
 
-  distinctPhantoms.forEach((entry, idx) => {
+  // Single container for all ranked + baseline cards so dragging vertically
+  // across card gaps or the Baselines header never flickers back to pinnedIndex.
+  const cardsList = document.createElement("div");
+  cardsList.classList.add("phantom-cards-list");
+  cardsList.addEventListener("mouseleave", () => {
+    if (this.currentPrecomputeState) {
+      this.renderPrecomputeOverlayForIndex(
+        this.currentPrecomputeState.pinnedIndex
+      );
+    }
+  });
+  engineTable.appendChild(cardsList);
+
+  const appendPhantomCard = (entry, overlayIdx, opts) => {
     const { phantom, branches } = entry;
+    const isBaseline = opts.isBaseline === true;
+    const isNoAdjOnly = opts.isNoAdjOnly === true;
+
     const card = document.createElement("div");
     card.classList.add("phantom-card");
-    if (idx === 0) {
+    if (isBaseline) {
+      card.classList.add("baseline-card");
+    }
+    if (overlayIdx === 0) {
       card.classList.add("pinned");
     }
     cardEls.push(card);
 
-    // Left rank band
+    // Left rank / baseline band
     const rankEl = document.createElement("div");
     rankEl.classList.add("move-rank");
-    rankEl.textContent = String(idx + 1);
+    if (isBaseline) {
+      rankEl.classList.add("baseline-rank");
+    }
+    rankEl.textContent = opts.rankText;
     card.appendChild(rankEl);
 
     // Center content
@@ -1426,26 +1509,46 @@ EngineAnalysisManager.prototype.loadPrecomputeResponse = function (
 
     const cardTitle = document.createElement("div");
     cardTitle.classList.add("phantom-card-title");
-    if (phantom.default != null) {
-      const defNotation = getNotatedMoveCpp(
-        pieceId,
-        phantom.default.rot,
-        phantom.default.x - 3
-      );
-      cardTitle.textContent =
-        phantom.midair != null ? `Default ${defNotation}` : defNotation;
-    } else {
-      cardTitle.textContent = `${pieceId} (0f instant)`;
-    }
+    cardTitle.textContent = opts.titleText;
     topRow.appendChild(cardTitle);
 
-    const expandBtn = document.createElement("button");
-    expandBtn.type = "button";
-    expandBtn.classList.add("phantom-expand-btn");
-    expandBtn.textContent = "Details";
-    topRow.appendChild(expandBtn);
+    const hasDetails =
+      !isNoAdjOnly || Boolean(phantom.default && phantom.default.inputSequence);
+
+    let expandBtn = null;
+    if (hasDetails) {
+      expandBtn = document.createElement("button");
+      expandBtn.type = "button";
+      expandBtn.classList.add("phantom-expand-btn");
+      expandBtn.textContent = "Details";
+      topRow.appendChild(expandBtn);
+    }
 
     body.appendChild(topRow);
+
+    if (opts.badgeText) {
+      const badgeRow = document.createElement("div");
+      badgeRow.classList.add("phantom-card-badge-row");
+      const badge = document.createElement("span");
+      badge.classList.add("phantom-nnb-badge");
+      badge.textContent = opts.badgeText;
+      if (opts.badgeTooltip) {
+        badge.classList.add("has-tooltip");
+        const tip = document.createElement("span");
+        tip.classList.add("phantom-nnb-tooltip");
+        tip.textContent = opts.badgeTooltip;
+        badge.appendChild(tip);
+      }
+      badgeRow.appendChild(badge);
+      body.appendChild(badgeRow);
+    }
+
+    if (opts.subtitleText) {
+      const subRow = document.createElement("div");
+      subRow.classList.add("phantom-card-sub");
+      subRow.textContent = opts.subtitleText;
+      body.appendChild(subRow);
+    }
 
     // Branch rows (stacked vertically; flush hitboxes avoid hover flicker across gaps)
     const branchesWrap = document.createElement("div");
@@ -1454,7 +1557,7 @@ EngineAnalysisManager.prototype.loadPrecomputeResponse = function (
       if (isGameplayActive() && !isTheoryMode()) {
         return;
       }
-      this.renderPrecomputeOverlayForIndex(idx, null);
+      this.renderPrecomputeOverlayForIndex(overlayIdx, null);
     });
     for (const branch of branches) {
       const rowHitbox = document.createElement("div");
@@ -1485,7 +1588,7 @@ EngineAnalysisManager.prototype.loadPrecomputeResponse = function (
         if (isGameplayActive() && !isTheoryMode()) {
           return;
         }
-        this.renderPrecomputeOverlayForIndex(idx, branch.key);
+        this.renderPrecomputeOverlayForIndex(overlayIdx, branch.key);
       });
 
       branchesWrap.appendChild(rowHitbox);
@@ -1500,141 +1603,153 @@ EngineAnalysisManager.prototype.loadPrecomputeResponse = function (
     scoreEl.style.background = getScoreColor(scoreDelta, topScore);
     scoreEl.textContent = phantom.weightedAvg.toFixed(1);
     card.appendChild(scoreEl);
-    engineTable.appendChild(card);
+    cardsList.appendChild(card);
 
-    // Expandable per-piece detail breakdown (including input sequences)
-    const detailPanel = document.createElement("div");
-    detailPanel.classList.add("phantom-detail-panel");
+    // Expandable detail breakdown (including input sequences)
+    if (hasDetails) {
+      const detailPanel = document.createElement("div");
+      detailPanel.classList.add("phantom-detail-panel");
+      if (isBaseline) {
+        detailPanel.classList.add("baseline-detail-panel");
+      }
+      detailPanel.addEventListener("mouseenter", () => {
+        if (isGameplayActive() && !isTheoryMode()) {
+          return;
+        }
+        this.renderPrecomputeOverlayForIndex(overlayIdx);
+      });
 
-    if (phantom.midair && phantom.midair.inputSequence) {
-      const preSeqRow = document.createElement("div");
-      preSeqRow.classList.add("phantom-pre-seq");
-      const preLabel = document.createElement("span");
-      preLabel.classList.add("phantom-pre-seq-label");
-      preLabel.textContent = "Pre-reaction:";
-      const preCode = document.createElement("code");
-      preCode.classList.add("phantom-seq-code");
-      preCode.textContent = formatDisplayInputSequence(
-        phantom.midair.inputSequence
-      );
-      preCode.title = phantom.midair.inputSequence;
-      preSeqRow.appendChild(preLabel);
-      preSeqRow.appendChild(preCode);
-      detailPanel.appendChild(preSeqRow);
-    } else if (phantom.default && phantom.default.inputSequence) {
-      const defSeqRow = document.createElement("div");
-      defSeqRow.classList.add("phantom-pre-seq");
-      const defLabel = document.createElement("span");
-      defLabel.classList.add("phantom-pre-seq-label");
-      defLabel.textContent = "Inputs:";
-      const defCode = document.createElement("code");
-      defCode.classList.add("phantom-seq-code");
-      defCode.textContent = formatDisplayInputSequence(
-        phantom.default.inputSequence
-      );
-      defCode.title = phantom.default.inputSequence;
-      defSeqRow.appendChild(defLabel);
-      defSeqRow.appendChild(defCode);
-      detailPanel.appendChild(defSeqRow);
-    }
+      const detailHeader = document.createElement("div");
+      detailHeader.classList.add("phantom-detail-header");
+      const seqHelpLink = document.createElement("button");
+      seqHelpLink.type = "button";
+      seqHelpLink.classList.add("input-seq-help-link");
+      seqHelpLink.textContent = "Input Sequence Explanation";
+      seqHelpLink.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openInputSeqModal();
+        seqHelpLink.blur();
+      });
+      detailHeader.appendChild(seqHelpLink);
+      detailPanel.appendChild(detailHeader);
 
-    const table = document.createElement("table");
-    table.classList.add("phantom-detail-table");
-    const thead = document.createElement("thead");
-    thead.innerHTML = response.useDas
-      ? '<tr><th>Next</th><th>Move / Inputs</th><th class="num">Score</th><th class="num">DAS</th></tr>'
-      : '<tr><th>Next</th><th>Move / Inputs</th><th class="num">Score</th></tr>';
-    table.appendChild(thead);
-    const tbody = document.createElement("tbody");
-    for (const p of PRECOMPUTE_PIECE_ORDER) {
-      const pb = phantom.byPiece ? phantom.byPiece[p] : null;
-      const tr = document.createElement("tr");
-      tr.setAttribute("data-piece", p);
-      if (activeNext != null && p === activeNext) {
-        tr.classList.add("active-piece");
+      if (phantom.midair && phantom.midair.inputSequence) {
+        const preSeqRow = document.createElement("div");
+        preSeqRow.classList.add("phantom-pre-seq");
+        const preLabel = document.createElement("span");
+        preLabel.classList.add("phantom-pre-seq-label");
+        preLabel.textContent = "Pre-reaction:";
+        const preCode = document.createElement("code");
+        preCode.classList.add("phantom-seq-code");
+        preCode.textContent = formatDisplayInputSequence(
+          phantom.midair.inputSequence
+        );
+        preCode.title = phantom.midair.inputSequence;
+        preSeqRow.appendChild(preLabel);
+        preSeqRow.appendChild(preCode);
+        detailPanel.appendChild(preSeqRow);
+      } else if (phantom.default && phantom.default.inputSequence) {
+        const defSeqRow = document.createElement("div");
+        defSeqRow.classList.add("phantom-pre-seq");
+        const defLabel = document.createElement("span");
+        defLabel.classList.add("phantom-pre-seq-label");
+        defLabel.textContent = "Inputs:";
+        const defCode = document.createElement("code");
+        defCode.classList.add("phantom-seq-code");
+        defCode.textContent = formatDisplayInputSequence(
+          phantom.default.inputSequence
+        );
+        defCode.title = phantom.default.inputSequence;
+        defSeqRow.appendChild(defLabel);
+        defSeqRow.appendChild(defCode);
+        detailPanel.appendChild(defSeqRow);
       }
 
-      const tdPiece = document.createElement("td");
-      tdPiece.textContent = p;
+      if (!isNoAdjOnly) {
+        const table = document.createElement("table");
+        table.classList.add("phantom-detail-table");
+        const thead = document.createElement("thead");
+        thead.innerHTML = response.useDas
+          ? '<tr><th>Next</th><th>Move / Inputs</th><th class="num">Score</th><th class="num">DAS</th></tr>'
+          : '<tr><th>Next</th><th>Move / Inputs</th><th class="num">Score</th></tr>';
+        table.appendChild(thead);
+        const tbody = document.createElement("tbody");
+        for (const p of PRECOMPUTE_PIECE_ORDER) {
+          const pb = phantom.byPiece ? phantom.byPiece[p] : null;
+          const tr = document.createElement("tr");
+          tr.setAttribute("data-piece", p);
+          if (activeNext != null && p === activeNext) {
+            tr.classList.add("active-piece");
+          }
 
-      const tdMove = document.createElement("td");
-      const moveLine = document.createElement("div");
-      moveLine.textContent = pb
-        ? getNotatedMoveCpp(pieceId, pb.rot, pb.x - 3) +
-          (pb.linesCleared > 0 ? ` (+${pb.linesCleared}L)` : "")
-        : "—";
-      tdMove.appendChild(moveLine);
-      if (pb && pb.inputSequence) {
-        const seqLine = document.createElement("div");
-        seqLine.classList.add("phantom-detail-seq");
-        seqLine.textContent = formatDisplayInputSequence(pb.inputSequence);
-        seqLine.title = pb.inputSequence;
-        tdMove.appendChild(seqLine);
-      }
+          const tdPiece = document.createElement("td");
+          tdPiece.textContent = p;
 
-      const tdScore = document.createElement("td");
-      tdScore.classList.add("num");
-      tdScore.textContent =
-        pb && Number.isFinite(pb.totalValue) ? pb.totalValue.toFixed(1) : "—";
+          const tdMove = document.createElement("td");
+          const moveLine = document.createElement("div");
+          moveLine.textContent = pb
+            ? getNotatedMoveCpp(pieceId, pb.rot, pb.x - 3) +
+              (pb.linesCleared > 0 ? ` (+${pb.linesCleared}L)` : "")
+            : "—";
+          tdMove.appendChild(moveLine);
+          if (pb && pb.inputSequence) {
+            const seqLine = document.createElement("div");
+            seqLine.classList.add("phantom-detail-seq");
+            seqLine.textContent = formatDisplayInputSequence(pb.inputSequence);
+            seqLine.title = pb.inputSequence;
+            tdMove.appendChild(seqLine);
+          }
 
-      tr.appendChild(tdPiece);
-      tr.appendChild(tdMove);
-      tr.appendChild(tdScore);
-      if (response.useDas) {
-        const tdDas = document.createElement("td");
-        tdDas.classList.add("num");
-        tdDas.textContent = pb ? `${pb.dasChargeAfter}` : "—";
-        tr.appendChild(tdDas);
-      }
+          const tdScore = document.createElement("td");
+          tdScore.classList.add("num");
+          tdScore.textContent =
+            pb && Number.isFinite(pb.totalValue)
+              ? pb.totalValue.toFixed(1)
+              : "—";
 
-      if (pb) {
-        const branchKey = pb.key || `${pb.rot}|${pb.x}|${pb.y}`;
-        tr.classList.add("hoverable-detail-row");
-        tr.addEventListener("mouseenter", () => {
+          tr.appendChild(tdPiece);
+          tr.appendChild(tdMove);
+          tr.appendChild(tdScore);
+          if (response.useDas) {
+            const tdDas = document.createElement("td");
+            tdDas.classList.add("num");
+            tdDas.textContent = pb ? `${pb.dasChargeAfter}` : "—";
+            tr.appendChild(tdDas);
+          }
+
+          if (pb) {
+            const branchKey = pb.key || `${pb.rot}|${pb.x}|${pb.y}`;
+            tr.classList.add("hoverable-detail-row");
+            tr.addEventListener("mouseenter", () => {
+              if (isGameplayActive() && !isTheoryMode()) {
+                return;
+              }
+              this.renderPrecomputeOverlayForIndex(overlayIdx, branchKey);
+            });
+          }
+
+          tbody.appendChild(tr);
+        }
+        tbody.addEventListener("mouseleave", () => {
           if (isGameplayActive() && !isTheoryMode()) {
             return;
           }
-          this.renderPrecomputeOverlayForIndex(idx, branchKey);
+          this.renderPrecomputeOverlayForIndex(overlayIdx, null);
         });
-        tr.addEventListener("mouseleave", () => {
-          if (isGameplayActive() && !isTheoryMode()) {
-            return;
-          }
-          this.renderPrecomputeOverlayForIndex(
-            this.currentPrecomputeState
-              ? this.currentPrecomputeState.pinnedIndex
-              : idx,
-            null
-          );
-        });
+        table.appendChild(tbody);
+        detailPanel.appendChild(table);
       }
 
-      tbody.appendChild(tr);
+      cardsList.appendChild(detailPanel);
+
+      if (expandBtn != null) {
+        expandBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const isOpen = detailPanel.classList.toggle("open");
+          expandBtn.textContent = isOpen ? "Hide" : "Details";
+        });
+      }
     }
-    table.appendChild(tbody);
-    detailPanel.appendChild(table);
-
-    const detailFooter = document.createElement("div");
-    detailFooter.classList.add("phantom-detail-footer");
-    const seqHelpLink = document.createElement("button");
-    seqHelpLink.type = "button";
-    seqHelpLink.classList.add("input-seq-help-link");
-    seqHelpLink.textContent = "Input Sequence Explanation";
-    seqHelpLink.addEventListener("click", (e) => {
-      e.stopPropagation();
-      openInputSeqModal();
-      seqHelpLink.blur();
-    });
-    detailFooter.appendChild(seqHelpLink);
-    detailPanel.appendChild(detailFooter);
-
-    engineTable.appendChild(detailPanel);
-
-    expandBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const isOpen = detailPanel.classList.toggle("open");
-      expandBtn.textContent = isOpen ? "Hide" : "Details";
-    });
 
     card.addEventListener("mouseenter", () => {
       // Allow hover preview in Theory Mode (no gravity), Edit/Random Board, or
@@ -1642,15 +1757,7 @@ EngineAnalysisManager.prototype.loadPrecomputeResponse = function (
       if (isGameplayActive() && !isTheoryMode()) {
         return;
       }
-      this.renderPrecomputeOverlayForIndex(idx);
-    });
-
-    card.addEventListener("mouseleave", () => {
-      if (this.currentPrecomputeState) {
-        this.renderPrecomputeOverlayForIndex(
-          this.currentPrecomputeState.pinnedIndex
-        );
-      }
+      this.renderPrecomputeOverlayForIndex(overlayIdx);
     });
 
     card.addEventListener("click", () => {
@@ -1666,12 +1773,60 @@ EngineAnalysisManager.prototype.loadPrecomputeResponse = function (
         }
       }
       if (this.currentPrecomputeState) {
-        this.currentPrecomputeState.pinnedIndex = idx;
-        cardEls.forEach((el, i) => el.classList.toggle("pinned", i === idx));
-        this.renderPrecomputeOverlayForIndex(idx);
+        this.currentPrecomputeState.pinnedIndex = overlayIdx;
+        cardEls.forEach((el, i) =>
+          el.classList.toggle("pinned", i === overlayIdx)
+        );
+        this.renderPrecomputeOverlayForIndex(overlayIdx);
       }
     });
+  };
+
+  distinctPhantoms.forEach((entry, idx) => {
+    const { phantom } = entry;
+    let titleText;
+    if (phantom.default != null) {
+      const defNotation = getNotatedMoveCpp(
+        pieceId,
+        phantom.default.rot,
+        phantom.default.x - 3
+      );
+      titleText =
+        phantom.midair != null ? `Default ${defNotation}` : defNotation;
+    } else {
+      titleText = `${pieceId} (0f instant)`;
+    }
+    appendPhantomCard(entry, idx, {
+      isBaseline: false,
+      rankText: String(idx + 1),
+      titleText,
+      subtitleText: null,
+      badgeText: idx === matchingRankedIdx ? "= Adj from NNB" : null,
+      badgeTooltip:
+        idx === matchingRankedIdx
+          ? "This plan is the same as blindly moving toward the best NNB move and then adjusting"
+          : null,
+      isNoAdjOnly: false,
+    });
   });
+
+  if (baselineCards.length > 0) {
+    const baselinesHeader = document.createElement("div");
+    baselinesHeader.classList.add("adj-baselines-header");
+    baselinesHeader.textContent = "Baseline";
+    cardsList.appendChild(baselinesHeader);
+
+    baselineCards.forEach((base, bIdx) => {
+      appendPhantomCard(base.entry, distinctPhantoms.length + bIdx, {
+        isBaseline: true,
+        rankText: "NNB",
+        titleText: base.titleText,
+        subtitleText: base.subtitleText,
+        badgeText: null,
+        isNoAdjOnly: base.isNoAdjOnly,
+      });
+    });
+  }
 
   // Automatically display the #1 phantom plan on the board overlay.
   this.renderPrecomputeOverlayForIndex(0);
