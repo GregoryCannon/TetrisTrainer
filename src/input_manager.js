@@ -243,19 +243,46 @@ InputManager.prototype.handleInputsThisFrame = function () {
     Key listeners 
 ---------------------- */
 
-InputManager.prototype.keyDownListener = function (event) {
-  // Override the browser's built-in key repeating
-  if (event.repeat) {
-    event.preventDefault();
-    return;
+function isTextInputElement(el) {
+  if (!el || !el.tagName) {
+    return false;
   }
+  const tag = el.tagName.toUpperCase();
+  if (tag === "TEXTAREA") {
+    return true;
+  }
+  if (tag === "INPUT") {
+    const type = (el.type || "text").toLowerCase();
+    return (
+      type !== "checkbox" &&
+      type !== "radio" &&
+      type !== "button" &&
+      type !== "submit" &&
+      type !== "reset"
+    );
+  }
+  return Boolean(el.isContentEditable);
+}
 
+InputManager.prototype.keyDownListener = function (event) {
   if (this.keyBeingEdited) {
     KEY_MAP[this.keyBeingEdited] = event.key;
     this.keyBeingEdited = null;
     keyEditPopup.style.visibility = "hidden";
     this.refreshKeyVisuals();
     this.saveKeyMapToCookie();
+    return;
+  }
+
+  // Let normal typing (including Backspace repeat, r/q/v/b/Enter) work inside
+  // text inputs such as the leaderboard name field or custom piece sequence.
+  if (isTextInputElement(event.target)) {
+    return;
+  }
+
+  // Override the browser's built-in key repeating
+  if (event.repeat) {
+    event.preventDefault();
     return;
   }
 

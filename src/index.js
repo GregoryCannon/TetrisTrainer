@@ -26,6 +26,13 @@ import {
   buildTheoryLogFilename,
   triggerTextFileDownload,
 } from "./theory_log_manager.js";
+import {
+  isOfficialBenchmarkSession,
+  isInappropriatePlayerName,
+  submitBenchmarkScore,
+  fetchLeaderboard,
+  OFFICIAL_BENCHMARK_SETTINGS,
+} from "./theory_leaderboard.js";
 import { BoardGenerator } from "./board_generator.js";
 import { HistoryManager } from "./history_manager.js";
 import { EngineAnalysisManager } from "./engine_analysis_manager.js";
@@ -39,6 +46,7 @@ import {
   KILLSCREEN_PRESET,
   SLOW_19_PRESET,
   SLOW_KILLSCREEN_PRESET,
+  STACKING_BENCHMARK_PRESET,
   STANDARD_PRESET,
   STANDARD_TAPPER_PRESET,
   THEORY_MODE_PRESET,
@@ -113,6 +121,21 @@ const theorySetDownloadLogBtn = document.getElementById(
 const theorySetCopySummaryBtn = document.getElementById(
   "theory-set-copy-summary-btn"
 );
+const theorySetLeaderboardBtn = document.getElementById(
+  "theory-set-leaderboard-btn"
+);
+const theoryLeaderboardSubmitBox = document.getElementById(
+  "theory-leaderboard-submit-box"
+);
+const theoryLeaderboardNameInput = document.getElementById(
+  "theory-leaderboard-name"
+);
+const theoryLeaderboardSubmitBtn = document.getElementById(
+  "theory-leaderboard-submit-btn"
+);
+const theoryLeaderboardSubmitStatus = document.getElementById(
+  "theory-leaderboard-submit-status"
+);
 const theorySetNextBtn = document.getElementById("theory-set-next-btn");
 const theorySetRestartBtn = document.getElementById("theory-set-restart-btn");
 const theorySetQuitBtn = document.getElementById("theory-set-quit-btn");
@@ -124,6 +147,31 @@ const theoryConfirmCancelBtn = document.getElementById(
   "theory-confirm-cancel-btn"
 );
 const theoryConfirmOkBtn = document.getElementById("theory-confirm-ok-btn");
+const benchmarkIntroModal = document.getElementById("benchmark-intro-modal");
+const benchmarkIntroCloseBtn = document.getElementById("benchmark-intro-close");
+const benchmarkStart5Btn = document.getElementById("benchmark-start-5-btn");
+const benchmarkStart10Btn = document.getElementById("benchmark-start-10-btn");
+const benchmarkViewLeaderboardBtn = document.getElementById(
+  "benchmark-view-leaderboard-btn"
+);
+const theoryLeaderboardModal = document.getElementById(
+  "theory-leaderboard-modal"
+);
+const theoryLeaderboardCloseBtn = document.getElementById(
+  "theory-leaderboard-close"
+);
+const theoryLbTab5Btn = document.getElementById("theory-lb-tab-5");
+const theoryLbTab10Btn = document.getElementById("theory-lb-tab-10");
+const theoryLbRefreshBtn = document.getElementById("theory-lb-refresh-btn");
+const theoryLeaderboardStatus = document.getElementById(
+  "theory-leaderboard-status"
+);
+const theoryLeaderboardTableWrap = document.getElementById(
+  "theory-leaderboard-table-wrap"
+);
+const theoryLeaderboardBody = document.getElementById(
+  "theory-leaderboard-body"
+);
 let m_theoryToastTimerId = null;
 const THEORY_PREVIEW_DURATION_1S_MS = 400;
 const THEORY_PREVIEW_DURATION_5S_MS = 200;
@@ -139,6 +187,10 @@ let m_currentTheoryGameSettings = null;
 let m_lastSingleTheorySession = null;
 let m_theoryPieceActiveSinceMs = null;
 let m_theoryPieceActiveAccumMs = 0;
+let m_currentSetSubmitted = false;
+let m_leaderboardSubmitting = false;
+let m_leaderboardActiveFormat = 5;
+let m_leaderboardCache = null;
 
 // Set up system theme detection
 const prefersDark = window.matchMedia("(prefers-color-scheme: dark)");
@@ -316,6 +368,7 @@ export const G_Rewind = function () {
   const toIdx = m_historyManager.readIndex;
   if (wasGameOver) {
     m_lastSingleTheorySession = null;
+    m_currentSetSubmitted = false;
     if (GameSettings.isTheoryMode()) {
       m_theoryGameLog.reopenFromGameOver(fromIdx, toIdx, nowMs);
     }
@@ -852,21 +905,317 @@ function closeTheoryConfirmModal(confirmed, skipTracking = false) {
   }
 }
 
-export function G_HandleTheoryConfirmModalKeyDown(event) {
-  if (!isTheoryConfirmModalOpen()) {
-    return false;
+function isBenchmarkIntroModalOpen() {
+  return (
+    benchmarkIntroModal != null && benchmarkIntroModal.style.display !== "none"
+  );
+}
+
+function isTheoryLeaderboardModalOpen() {
+  return (
+    theoryLeaderboardModal != null &&
+    theoryLeaderboardModal.style.display !== "none"
+  );
+}
+
+function openBenchmarkIntroModal() {
+  if (benchmarkIntroModal) {
+    benchmarkIntroModal.style.display = "flex";
   }
-  event.preventDefault();
-  if (event.key === "Escape") {
-    closeTheoryConfirmModal(false);
-  } else if (event.key === "Enter") {
-    const onConfirm = m_theoryConfirmModalState.onConfirm;
-    closeTheoryConfirmModal(true);
-    if (typeof onConfirm === "function") {
-      onConfirm();
+}
+
+function closeBenchmarkIntroModal() {
+  if (benchmarkIntroModal) {
+    benchmarkIntroModal.style.display = "none";
+  }
+}
+
+function formatLeaderboardDate(isoStr) {
+  if (!isoStr) {
+    return "";
+  }
+  const dt = new Date(isoStr);
+  if (Number.isNaN(dt.getTime())) {
+    return String(isoStr).slice(0, 10);
+  }
+  return dt.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+function setLeaderboardActiveTab(format) {
+  m_leaderboardActiveFormat = format === 10 ? 10 : 5;
+  if (theoryLbTab5Btn) {
+    const active = m_leaderboardActiveFormat === 5;
+    theoryLbTab5Btn.classList.toggle("active", active);
+    theoryLbTab5Btn.setAttribute("aria-selected", active ? "true" : "false");
+  }
+  if (theoryLbTab10Btn) {
+    const active = m_leaderboardActiveFormat === 10;
+    theoryLbTab10Btn.classList.toggle("active", active);
+    theoryLbTab10Btn.setAttribute("aria-selected", active ? "true" : "false");
+  }
+  renderTheoryLeaderboard();
+}
+
+function setLeaderboardStatus(text, showTable) {
+  if (theoryLeaderboardStatus) {
+    theoryLeaderboardStatus.textContent = text || "";
+    theoryLeaderboardStatus.style.display = text ? "block" : "none";
+  }
+  if (theoryLeaderboardTableWrap) {
+    theoryLeaderboardTableWrap.style.display = showTable ? "block" : "none";
+  }
+}
+
+function renderTheoryLeaderboard() {
+  if (!m_leaderboardCache) {
+    return;
+  }
+  if (m_leaderboardCache.unconfigured) {
+    setLeaderboardStatus(
+      "Leaderboard is not connected yet. Deploy docs/leaderboard_apps_script.gs and paste its Web App URL into src/theory_leaderboard.js.",
+      false
+    );
+    return;
+  }
+  const rows =
+    m_leaderboardActiveFormat === 10
+      ? m_leaderboardCache.set10
+      : m_leaderboardCache.set5;
+  if (!rows || rows.length === 0) {
+    setLeaderboardStatus(
+      `No Set of ${m_leaderboardActiveFormat} scores submitted yet. Be the first!`,
+      false
+    );
+    return;
+  }
+  setLeaderboardStatus("", true);
+  if (!theoryLeaderboardBody) {
+    return;
+  }
+  theoryLeaderboardBody.innerHTML = "";
+  rows.forEach((entry, index) => {
+    const tr = document.createElement("tr");
+    const cells = [
+      { text: String(index + 1) },
+      { text: entry.player || "Anonymous" },
+      { text: Math.round(entry.avgScore || 0).toLocaleString("en-US") },
+      { text: formatSetMedianScore(entry.medianScore || 0) },
+      { text: formatSetLines(entry.avgLines || 0, true) },
+      {
+        text: entry.flags || "clean",
+        cls: "lb-flags-cell",
+        title: entry.flags || "clean",
+      },
+      { text: formatLeaderboardDate(entry.timestamp), cls: "lb-date-cell" },
+    ];
+    for (const c of cells) {
+      const td = document.createElement("td");
+      td.textContent = c.text;
+      if (c.cls) {
+        td.className = c.cls;
+      }
+      if (c.title) {
+        td.title = c.title;
+      }
+      tr.appendChild(td);
     }
+    theoryLeaderboardBody.appendChild(tr);
+  });
+}
+
+async function loadTheoryLeaderboard(forceRefresh = false) {
+  if (m_leaderboardCache && !forceRefresh && !m_leaderboardCache.unconfigured) {
+    renderTheoryLeaderboard();
+    return;
   }
-  return true;
+  setLeaderboardStatus("Loading leaderboard...", false);
+  try {
+    m_leaderboardCache = await fetchLeaderboard();
+    renderTheoryLeaderboard();
+  } catch (err) {
+    setLeaderboardStatus(
+      `Failed to load leaderboard (${
+        err && err.message ? err.message : "network error"
+      }).`,
+      false
+    );
+  }
+}
+
+function openTheoryLeaderboardModal(defaultFormat) {
+  if (!theoryLeaderboardModal) {
+    return;
+  }
+  closeBenchmarkIntroModal();
+  if (defaultFormat === 5 || defaultFormat === 10) {
+    m_leaderboardActiveFormat = defaultFormat;
+  }
+  theoryLeaderboardModal.style.display = "flex";
+  setLeaderboardActiveTab(m_leaderboardActiveFormat);
+  loadTheoryLeaderboard(/* forceRefresh */ true);
+}
+
+function closeTheoryLeaderboardModal() {
+  if (theoryLeaderboardModal) {
+    theoryLeaderboardModal.style.display = "none";
+  }
+}
+
+function startStackingBenchmark(numGames) {
+  closeBenchmarkIntroModal();
+  GameSettingsUi.loadPreset(STACKING_BENCHMARK_PRESET);
+  deselectAllPresets();
+  const benchBtn = document.getElementById("preset-stacking-benchmark");
+  if (benchBtn) {
+    benchBtn.classList.add("selected");
+  }
+  if (theoryTapSpeedSelect) {
+    theoryTapSpeedSelect.value = OFFICIAL_BENCHMARK_SETTINGS.inputFrameTimeline;
+    m_theoryModeManager.setInputFrameTimeline(theoryTapSpeedSelect.value);
+  }
+  if (theoryNextBoxCheckbox) {
+    theoryNextBoxCheckbox.checked = false;
+  }
+  if (theoryTimerModeSelect) {
+    theoryTimerModeSelect.value = String(
+      OFFICIAL_BENCHMARK_SETTINGS.timerDurationMs
+    );
+  }
+  if (theorySetModeSelect) {
+    theorySetModeSelect.value = String(numGames === 10 ? 10 : 5);
+  }
+  const prefs = getUiPrefs();
+  prefs.theoryTapSpeed = OFFICIAL_BENCHMARK_SETTINGS.inputFrameTimeline;
+  prefs.theoryNextBoxEnabled = false;
+  prefs.theoryTimedModeEnabled = true;
+  prefs.theoryTimerDurationMs = String(
+    OFFICIAL_BENCHMARK_SETTINGS.timerDurationMs
+  );
+  prefs.theorySetMode = String(numGames === 10 ? 10 : 5);
+  saveUiPrefs(prefs);
+  m_theorySetManager.reset();
+  refreshTheoryUi();
+  refreshTheorySetUi();
+  startGame();
+}
+
+function setLeaderboardSubmitStatus(text, kind) {
+  if (!theoryLeaderboardSubmitStatus) {
+    return;
+  }
+  theoryLeaderboardSubmitStatus.textContent = text;
+  theoryLeaderboardSubmitStatus.classList.remove("is-error", "is-success");
+  if (kind === "error") {
+    theoryLeaderboardSubmitStatus.classList.add("is-error");
+  } else if (kind === "success") {
+    theoryLeaderboardSubmitStatus.classList.add("is-success");
+  }
+}
+
+async function handleSubmitBenchmarkScore() {
+  if (m_leaderboardSubmitting || m_currentSetSubmitted) {
+    return;
+  }
+  const session = m_theorySetManager.isCompleted()
+    ? m_theorySetManager.exportSession()
+    : null;
+  if (!session || !isOfficialBenchmarkSession(session)) {
+    return;
+  }
+  const playerName = theoryLeaderboardNameInput
+    ? theoryLeaderboardNameInput.value.trim()
+    : "";
+  if (!playerName) {
+    setLeaderboardSubmitStatus("Enter a name to submit.", "error");
+    if (theoryLeaderboardNameInput) {
+      theoryLeaderboardNameInput.focus();
+    }
+    return;
+  }
+  if (isInappropriatePlayerName(playerName)) {
+    setLeaderboardSubmitStatus("Please choose a different name.", "error");
+    if (theoryLeaderboardNameInput) {
+      theoryLeaderboardNameInput.focus();
+    }
+    return;
+  }
+
+  const prefs = getUiPrefs();
+  prefs.leaderboardPlayerName = playerName;
+  saveUiPrefs(prefs);
+
+  m_leaderboardSubmitting = true;
+  if (theoryLeaderboardSubmitBtn) {
+    theoryLeaderboardSubmitBtn.disabled = true;
+    theoryLeaderboardSubmitBtn.textContent = "Submitting...";
+  }
+  setLeaderboardSubmitStatus("Downloading replay log and submitting...", null);
+
+  try {
+    const result = await submitBenchmarkScore(session, playerName);
+    if (result.ok) {
+      m_currentSetSubmitted = true;
+      m_leaderboardCache = null;
+      if (theoryLeaderboardSubmitBtn) {
+        theoryLeaderboardSubmitBtn.disabled = true;
+        theoryLeaderboardSubmitBtn.textContent = "Submitted!";
+      }
+      if (theoryLeaderboardNameInput) {
+        theoryLeaderboardNameInput.disabled = true;
+      }
+      setLeaderboardSubmitStatus(result.message, "success");
+    } else {
+      if (theoryLeaderboardSubmitBtn) {
+        theoryLeaderboardSubmitBtn.disabled = false;
+        theoryLeaderboardSubmitBtn.textContent = "Submit Score";
+      }
+      setLeaderboardSubmitStatus(result.message, null);
+    }
+  } catch (err) {
+    if (theoryLeaderboardSubmitBtn) {
+      theoryLeaderboardSubmitBtn.disabled = false;
+      theoryLeaderboardSubmitBtn.textContent = "Submit Score";
+    }
+    setLeaderboardSubmitStatus(
+      `Replay log downloaded, but submission failed: ${
+        err && err.message ? err.message : "network error"
+      }`,
+      "error"
+    );
+  } finally {
+    m_leaderboardSubmitting = false;
+  }
+}
+
+export function G_HandleTheoryConfirmModalKeyDown(event) {
+  if (isTheoryConfirmModalOpen()) {
+    event.preventDefault();
+    if (event.key === "Escape") {
+      closeTheoryConfirmModal(false);
+    } else if (event.key === "Enter") {
+      const onConfirm = m_theoryConfirmModalState.onConfirm;
+      closeTheoryConfirmModal(true);
+      if (typeof onConfirm === "function") {
+        onConfirm();
+      }
+    }
+    return true;
+  }
+  if (isBenchmarkIntroModalOpen()) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeBenchmarkIntroModal();
+    }
+    return true;
+  }
+  if (isTheoryLeaderboardModalOpen()) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeTheoryLeaderboardModal();
+    }
+    return true;
+  }
+  return false;
 }
 
 function formatSetAvgScore(val) {
@@ -1184,6 +1533,39 @@ function refreshTheorySetUi() {
     }
   }
 
+  if (theoryLeaderboardSubmitBox) {
+    const showSubmit =
+      isCompleted &&
+      isOfficialBenchmarkSession(m_theorySetManager.exportSession());
+    theoryLeaderboardSubmitBox.style.display = showSubmit ? "flex" : "none";
+    if (showSubmit) {
+      if (theoryLeaderboardNameInput) {
+        if (!theoryLeaderboardNameInput.value) {
+          const savedName = getUiPrefs().leaderboardPlayerName;
+          if (savedName) {
+            theoryLeaderboardNameInput.value = savedName;
+          }
+        }
+        theoryLeaderboardNameInput.disabled =
+          m_currentSetSubmitted || m_leaderboardSubmitting;
+      }
+      if (theoryLeaderboardSubmitBtn) {
+        theoryLeaderboardSubmitBtn.disabled =
+          m_currentSetSubmitted || m_leaderboardSubmitting;
+        theoryLeaderboardSubmitBtn.textContent = m_currentSetSubmitted
+          ? "Submitted!"
+          : m_leaderboardSubmitting
+          ? "Submitting..."
+          : "Submit Score";
+      }
+      if (!m_currentSetSubmitted && !m_leaderboardSubmitting) {
+        setLeaderboardSubmitStatus(
+          "Submitting also downloads your replay log for verification.",
+          null
+        );
+      }
+    }
+  }
   if (theorySetExportActions) {
     theorySetExportActions.style.display = isCompleted ? "flex" : "none";
   }
@@ -1373,7 +1755,11 @@ function showTheoryUnreachableToast(clientX, clientY) {
 
 function startGame(options = {}) {
   closeTheoryConfirmModal(false, /* skipTracking */ true);
+  closeBenchmarkIntroModal();
+  closeTheoryLeaderboardModal();
   m_theorySetOverlayMinimized = false;
+  m_currentSetSubmitted = false;
+  m_leaderboardSubmitting = false;
 
   if (options.continuingSet && m_theorySetManager.isBetweenGames()) {
     m_theorySetManager.startNextGame();
@@ -2325,6 +2711,10 @@ function deselectAllPresets() {
       el.classList.remove("selected");
     }
   }
+  const benchBtn = document.getElementById("preset-stacking-benchmark");
+  if (benchBtn) {
+    benchBtn.classList.remove("selected");
+  }
 }
 
 // Add click listeners for all the standard preset buttons
@@ -2623,6 +3013,88 @@ if (theoryConfirmModal) {
     if (e.target === theoryConfirmModal) {
       closeTheoryConfirmModal(false);
     }
+  });
+}
+const presetStackingBenchmarkBtn = document.getElementById(
+  "preset-stacking-benchmark"
+);
+if (presetStackingBenchmarkBtn) {
+  presetStackingBenchmarkBtn.addEventListener("click", () => {
+    openBenchmarkIntroModal();
+  });
+}
+if (benchmarkIntroCloseBtn) {
+  benchmarkIntroCloseBtn.addEventListener("click", () => {
+    closeBenchmarkIntroModal();
+  });
+}
+if (benchmarkIntroModal) {
+  benchmarkIntroModal.addEventListener("click", (e) => {
+    if (e.target === benchmarkIntroModal) {
+      closeBenchmarkIntroModal();
+    }
+  });
+}
+if (benchmarkStart5Btn) {
+  benchmarkStart5Btn.addEventListener("click", () => {
+    startStackingBenchmark(5);
+  });
+}
+if (benchmarkStart10Btn) {
+  benchmarkStart10Btn.addEventListener("click", () => {
+    startStackingBenchmark(10);
+  });
+}
+if (benchmarkViewLeaderboardBtn) {
+  benchmarkViewLeaderboardBtn.addEventListener("click", () => {
+    openTheoryLeaderboardModal(5);
+  });
+}
+if (theorySetLeaderboardBtn) {
+  theorySetLeaderboardBtn.addEventListener("click", (e) => {
+    const fmt = m_theorySetManager.targetGames === 10 ? 10 : 5;
+    openTheoryLeaderboardModal(fmt);
+    e.target.blur();
+  });
+}
+if (theoryLeaderboardSubmitBtn) {
+  theoryLeaderboardSubmitBtn.addEventListener("click", () => {
+    handleSubmitBenchmarkScore();
+  });
+}
+if (theoryLeaderboardNameInput) {
+  theoryLeaderboardNameInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      handleSubmitBenchmarkScore();
+    }
+  });
+}
+if (theoryLeaderboardCloseBtn) {
+  theoryLeaderboardCloseBtn.addEventListener("click", () => {
+    closeTheoryLeaderboardModal();
+  });
+}
+if (theoryLeaderboardModal) {
+  theoryLeaderboardModal.addEventListener("click", (e) => {
+    if (e.target === theoryLeaderboardModal) {
+      closeTheoryLeaderboardModal();
+    }
+  });
+}
+if (theoryLbTab5Btn) {
+  theoryLbTab5Btn.addEventListener("click", () => {
+    setLeaderboardActiveTab(5);
+  });
+}
+if (theoryLbTab10Btn) {
+  theoryLbTab10Btn.addEventListener("click", () => {
+    setLeaderboardActiveTab(10);
+  });
+}
+if (theoryLbRefreshBtn) {
+  theoryLbRefreshBtn.addEventListener("click", () => {
+    loadTheoryLeaderboard(/* forceRefresh */ true);
   });
 }
 document.getElementById("preset-standard").click();

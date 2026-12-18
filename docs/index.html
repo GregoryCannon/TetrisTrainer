@@ -293,9 +293,18 @@
                                     <tbody id="theory-set-games-body"></tbody>
                                 </table>
                             </div>
+                            <div id="theory-leaderboard-submit-box" style="display: none;">
+                                <div class="theory-leaderboard-submit-row">
+                                    <input id="theory-leaderboard-name" type="text" maxlength="24"
+                                        placeholder="Name (or Discord handle)" autocomplete="off">
+                                    <button type="button" id="theory-leaderboard-submit-btn" class="button-primary">Submit Score</button>
+                                </div>
+                                <div id="theory-leaderboard-submit-status">Submitting also downloads your replay log for verification.</div>
+                            </div>
                             <div class="theory-set-export-actions" id="theory-set-export-actions" style="display: none;">
                                 <button type="button" id="theory-set-download-log-btn" class="theory-set-subtle-btn">Download Log</button>
                                 <button type="button" id="theory-set-copy-summary-btn" class="theory-set-subtle-btn">Copy Summary</button>
+                                <button type="button" id="theory-set-leaderboard-btn" class="theory-set-subtle-btn">Leaderboard</button>
                             </div>
                             <div class="theory-set-actions">
                                 <button type="button" id="theory-set-next-btn" class="button-primary">Next Game</button>
@@ -318,6 +327,8 @@
                                 <button class="preset-button" id="preset-standard">Standard</button>
                                 <button class="preset-button preset-new" id="preset-theory-mode">Theory Mode<span
                                         class="new-badge">NEW</span></button>
+                                <button class="preset-button preset-new" id="preset-stacking-benchmark">Stacking
+                                    Benchmark<span class="new-badge">NEW</span></button>
                                 <button class="preset-button" id="preset-dig-practice" style="display: none">Dig
                                     Practice</button>
                             </div>
@@ -594,6 +605,73 @@
             <div class="theory-confirm-actions">
                 <button type="button" id="theory-confirm-cancel-btn">Cancel</button>
                 <button type="button" id="theory-confirm-ok-btn" class="button-primary">Restart Set</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="benchmark-intro-modal" class="modal-backdrop" role="dialog" aria-modal="true"
+        aria-labelledby="benchmark-intro-title" style="display: none;">
+        <div class="modal-card theory-dark-modal benchmark-intro-card">
+            <div class="modal-header">
+                <h3 id="benchmark-intro-title">Stacking Benchmark</h3>
+                <button type="button" id="benchmark-intro-close" class="theory-modal-close-btn"
+                    aria-label="Close">&times;</button>
+            </div>
+            <p class="benchmark-intro-copy">This mode lets you test your pure stacking ability on a run of 5 or 10
+                games, independent of game mechanics. When you're done, you can submit to the leaderboard!</p>
+            <div class="benchmark-rules-block">
+                <div class="benchmark-rules-heading">Rules:</div>
+                <ul class="benchmark-rules-list">
+                    <li>5 seconds per move</li>
+                    <li>10 Hz placements</li>
+                    <li>No adjustments (next box hidden)</li>
+                    <li>&ldquo;Undo&rdquo; button can ONLY be used to fix misclicks, not mis-judgements</li>
+                </ul>
+            </div>
+            <div class="benchmark-intro-actions">
+                <button type="button" id="benchmark-start-5-btn" class="button-primary">Start Set of 5</button>
+                <button type="button" id="benchmark-start-10-btn" class="button-primary">Start Set of 10</button>
+                <button type="button" id="benchmark-view-leaderboard-btn" class="theory-set-subtle-btn">Leaderboard</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="theory-leaderboard-modal" class="modal-backdrop" role="dialog" aria-modal="true"
+        aria-labelledby="theory-leaderboard-title" style="display: none;">
+        <div class="modal-card theory-dark-modal theory-leaderboard-card">
+            <div class="modal-header">
+                <div>
+                    <h3 id="theory-leaderboard-title">Stacking Benchmark Leaderboard</h3>
+                    <div class="theory-leaderboard-subtitle">Level 18 &bull; 10 Hz &bull; 5s Timed &bull; No Next Box</div>
+                </div>
+                <button type="button" id="theory-leaderboard-close" class="theory-modal-close-btn"
+                    aria-label="Close">&times;</button>
+            </div>
+            <div class="theory-leaderboard-controls">
+                <div class="theory-leaderboard-tabs" role="tablist" aria-label="Leaderboard format">
+                    <button type="button" id="theory-lb-tab-5" class="theory-lb-tab active" role="tab"
+                        aria-selected="true">Set of 5</button>
+                    <button type="button" id="theory-lb-tab-10" class="theory-lb-tab" role="tab"
+                        aria-selected="false">Set of 10</button>
+                </div>
+                <button type="button" id="theory-lb-refresh-btn" class="theory-set-subtle-btn">Refresh</button>
+            </div>
+            <div id="theory-leaderboard-status" class="theory-leaderboard-status" style="display: none;"></div>
+            <div class="theory-leaderboard-table-wrap" id="theory-leaderboard-table-wrap">
+                <table class="theory-set-table theory-leaderboard-table">
+                    <thead>
+                        <tr>
+                            <th>#</th>
+                            <th>Player</th>
+                            <th>Avg Score</th>
+                            <th>Median</th>
+                            <th>Avg L</th>
+                            <th>Flags</th>
+                            <th>Date</th>
+                        </tr>
+                    </thead>
+                    <tbody id="theory-leaderboard-body"></tbody>
+                </table>
             </div>
         </div>
     </div>

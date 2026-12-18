@@ -27,7 +27,7 @@
   right: 0;
   top: 0;
   bottom: 0;
-  padding: 40px;
+  padding: 20px 24px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -666,6 +666,229 @@
   font-size: 14px;
   padding: 5px 14px;
   cursor: pointer;
+}
+
+#theory-leaderboard-submit-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 4px;
+  background: #1b1d20;
+}
+
+.theory-leaderboard-submit-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+#theory-leaderboard-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: "Changa", sans-serif;
+  font-size: 13.5px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 4px;
+  background: #2c3037;
+  color: #ffffff;
+}
+
+#theory-leaderboard-name::placeholder {
+  color: #8b95a2;
+}
+
+#theory-leaderboard-name:focus {
+  outline: none;
+  background: #343942;
+}
+
+#theory-leaderboard-submit-btn {
+  font-size: 13.5px;
+  padding: 4px 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+#theory-leaderboard-submit-status {
+  font-size: 11.5px;
+  color: #98a3b2;
+  line-height: 1.25;
+}
+
+#theory-leaderboard-submit-status.is-error {
+  color: #ff7a72;
+}
+
+#theory-leaderboard-submit-status.is-success {
+  color: #5fd185;
+}
+
+.modal-backdrop .theory-dark-modal {
+  background: #232528;
+  color: #f0f3f7;
+  border: none;
+  border-radius: 6px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
+  font-family: "Changa", sans-serif;
+}
+
+.modal-backdrop .theory-dark-modal .modal-header h3 {
+  color: #ffffff;
+  font-size: 20px;
+  font-weight: 500;
+}
+
+.theory-modal-close-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 4px;
+  background: #353940;
+  color: #dbe2ea;
+  font-size: 18px;
+  line-height: 28px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.theory-modal-close-btn:hover {
+  background: #464c56;
+  color: #ffffff;
+}
+
+.modal-backdrop .benchmark-intro-card {
+  max-width: 440px;
+  padding: 18px 20px 20px;
+}
+
+.benchmark-intro-copy {
+  margin: 4px 0 14px;
+  font-size: 14.5px;
+  line-height: 1.45;
+  color: #d7dee6;
+}
+
+.benchmark-rules-block {
+  padding: 10px 14px;
+  border-radius: 4px;
+  background: #1b1d20;
+  margin-bottom: 16px;
+}
+
+.benchmark-rules-heading {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: #f5a642;
+  margin-bottom: 6px;
+}
+
+.benchmark-rules-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: #e6ecf2;
+}
+
+.benchmark-rules-list li + li {
+  margin-top: 3px;
+}
+
+.benchmark-intro-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.benchmark-intro-actions button {
+  font-size: 14.5px;
+  padding: 6px 14px;
+  cursor: pointer;
+}
+
+.modal-backdrop .theory-leaderboard-card {
+  max-width: 620px;
+  padding: 18px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.theory-leaderboard-subtitle {
+  font-size: 12.5px;
+  color: #98a3b2;
+  margin-top: 1px;
+}
+
+.theory-leaderboard-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.theory-leaderboard-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 5px;
+  background: #1b1d20;
+}
+
+.theory-lb-tab {
+  font-size: 13.5px;
+  padding: 3px 12px;
+  border-radius: 4px;
+  background: transparent;
+  color: #a4aeb9;
+  cursor: pointer;
+}
+
+.theory-lb-tab:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+}
+
+.theory-lb-tab.active {
+  background: #d96a00;
+  color: #ffffff;
+}
+
+.theory-leaderboard-status {
+  padding: 18px 10px;
+  text-align: center;
+  font-size: 14px;
+  color: #aeb7c2;
+  background: #1b1d20;
+  border-radius: 4px;
+}
+
+.theory-leaderboard-table-wrap {
+  max-height: 52vh;
+  overflow-y: auto;
+}
+
+.theory-leaderboard-table th:nth-child(2),
+.theory-leaderboard-table td:nth-child(2) {
+  text-align: left;
+}
+
+.theory-leaderboard-table td.lb-flags-cell {
+  color: #98a3b2;
+  font-size: 12px;
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.theory-leaderboard-table td.lb-date-cell {
+  color: #8f9aa8;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 #theory-unreachable-toast {

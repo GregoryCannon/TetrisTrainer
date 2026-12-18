@@ -30,6 +30,33 @@ export const THEORY_MODE_PRESET = {
   },
 };
 
+export const STACKING_BENCHMARK_PRESET = {
+  TheoryModeEnabled: {
+    type: SettingType.REQUIRED,
+    value: true,
+  },
+  StartingLevel: {
+    type: SettingType.REQUIRED,
+    value: 18,
+  },
+  StartingBoardType: {
+    type: SettingType.REQUIRED,
+    value: StartingBoardType.EMPTY,
+  },
+  DroughtModeEnabled: {
+    type: SettingType.REQUIRED,
+    value: false,
+  },
+  Transition10Lines: {
+    type: SettingType.REQUIRED,
+    value: false,
+  },
+  PieceSequence: {
+    type: SettingType.REQUIRED,
+    value: "",
+  },
+};
+
 export const STANDARD_TAPPER_PRESET = {
   DASSpeed: {
     type: SettingType.DEFAULT,
