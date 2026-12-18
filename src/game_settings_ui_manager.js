@@ -251,6 +251,30 @@ export function getTheoryModeEnabled() {
   return theoryModeCheckbox ? theoryModeCheckbox.checked : false;
 }
 
+export function setGameplaySettingsLocked(locked) {
+  const isLocked = Boolean(locked);
+  const controlsToLock = [
+    dasSpeedDropdown,
+    dasBehaviorDropdown,
+    gameSpeedDropdown,
+    startingBoardDropdown,
+    droughtCheckbox,
+    transition10Checkbox,
+    pieceSequenceText,
+    levelSelectElement,
+    theoryModeCheckbox,
+  ];
+  for (const el of controlsToLock) {
+    if (el) {
+      el.disabled = isLocked;
+    }
+  }
+  const levelButtons = document.querySelectorAll(".level-button");
+  for (const btn of levelButtons) {
+    btn.disabled = isLocked;
+  }
+}
+
 /* ---------- PRESETS ----------- */
 
 export function loadPreset(presetObj) {

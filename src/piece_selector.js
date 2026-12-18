@@ -143,6 +143,10 @@ PieceSelector.prototype.getReadIndex = function () {
   return this.readIndex;
 };
 
+PieceSelector.prototype.getPrngState = function () {
+  return this.prngState >>> 0;
+};
+
 PieceSelector.prototype.setReadIndex = function (value) {
   this.readIndex = value;
 };

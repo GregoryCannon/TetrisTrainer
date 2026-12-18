@@ -17,11 +17,20 @@ import { Piece } from "./piece.js";
 import { InputManager } from "./input_manager.js";
 import { BoardEditManager } from "./board_edit_manager.js";
 import { TheoryModeManager } from "./theory_mode_manager.js";
+import { TheorySetManager } from "./theory_set_manager.js";
+import {
+  TheoryGameLogRecorder,
+  encodeBoardOccupancyHex,
+  buildTheorySummaryText,
+  buildTheoryLogFileText,
+  buildTheoryLogFilename,
+  triggerTextFileDownload,
+} from "./theory_log_manager.js";
 import { BoardGenerator } from "./board_generator.js";
 import { HistoryManager } from "./history_manager.js";
 import { EngineAnalysisManager } from "./engine_analysis_manager.js";
 import { AiPlayer } from "./ai_player.js";
-import { openRightDrawer } from "./ui_manager";
+import { openRightDrawer, setRightDrawerLocked } from "./ui_manager";
 import {
   CUSTOM_SEQUENCE_PRESET,
   DIG_PRACTICE_PRESET,
@@ -60,22 +69,76 @@ const theoryTapSpeedSelect = document.getElementById("theory-tap-speed");
 const theoryNextBoxCheckbox = document.getElementById(
   "theory-next-box-checkbox"
 );
-const theoryTimedModeCheckbox = document.getElementById(
-  "theory-timed-mode-checkbox"
-);
+const theoryTimerModeSelect = document.getElementById("theory-timer-mode");
+const theorySetModeSelect = document.getElementById("theory-set-mode");
 const theoryTimerReadout = document.getElementById("theory-timer-readout");
 const theoryTimerBarTrack = document.getElementById("theory-timer-bar-track");
 const theoryTimerBarFill = document.getElementById("theory-timer-bar-fill");
 const theoryUnreachableToast = document.getElementById(
   "theory-unreachable-toast"
 );
+const theorySetStatusBar = document.getElementById("theory-set-status-bar");
+const theorySetProgressBadge = document.getElementById(
+  "theory-set-progress-badge"
+);
+const theorySetLiveStats = document.getElementById("theory-set-live-stats");
+const theorySetShowSummaryBtn = document.getElementById(
+  "theory-set-show-summary-btn"
+);
+const theorySingleDownloadLogBtn = document.getElementById(
+  "theory-single-download-log-btn"
+);
+const theorySingleCopySummaryBtn = document.getElementById(
+  "theory-single-copy-summary-btn"
+);
+const theorySetOverlay = document.getElementById("theory-set-overlay");
+const theorySetOverlayTitle = document.getElementById(
+  "theory-set-overlay-title"
+);
+const theorySetOverlayMeta = document.getElementById("theory-set-overlay-meta");
+const theorySetViewBoardBtn = document.getElementById(
+  "theory-set-view-board-btn"
+);
+const theorySetAvgScore = document.getElementById("theory-set-avg-score");
+const theorySetMedScore = document.getElementById("theory-set-med-score");
+const theorySetAvgLines = document.getElementById("theory-set-avg-lines");
+const theorySetMedLines = document.getElementById("theory-set-med-lines");
+const theorySetGamesBody = document.getElementById("theory-set-games-body");
+const theorySetExportActions = document.getElementById(
+  "theory-set-export-actions"
+);
+const theorySetDownloadLogBtn = document.getElementById(
+  "theory-set-download-log-btn"
+);
+const theorySetCopySummaryBtn = document.getElementById(
+  "theory-set-copy-summary-btn"
+);
+const theorySetNextBtn = document.getElementById("theory-set-next-btn");
+const theorySetRestartBtn = document.getElementById("theory-set-restart-btn");
+const theorySetQuitBtn = document.getElementById("theory-set-quit-btn");
+const theorySetHint = document.getElementById("theory-set-hint");
+const theoryConfirmModal = document.getElementById("theory-confirm-modal");
+const theoryConfirmTitle = document.getElementById("theory-confirm-title");
+const theoryConfirmMessage = document.getElementById("theory-confirm-message");
+const theoryConfirmCancelBtn = document.getElementById(
+  "theory-confirm-cancel-btn"
+);
+const theoryConfirmOkBtn = document.getElementById("theory-confirm-ok-btn");
 let m_theoryToastTimerId = null;
-const THEORY_PREVIEW_DURATION_MS = 400;
-const THEORY_TIMED_DURATION_MS = 1000;
+const THEORY_PREVIEW_DURATION_1S_MS = 400;
+const THEORY_PREVIEW_DURATION_5S_MS = 200;
 let m_theoryTimerPhase = "active";
-let m_theoryPieceTimerRemainingMs = THEORY_TIMED_DURATION_MS;
+let m_theoryPieceTimerRemainingMs = 0;
 let m_theoryTimerLastTickTime = null;
 let m_isMouseInTheoryPlacementArea = false;
+let m_theorySetOverlayMinimized = false;
+let m_theoryConfirmModalState = null;
+let m_theoryConfirmModalOpenedAtMs = null;
+let m_currentGamePrngSeed = null;
+let m_currentTheoryGameSettings = null;
+let m_lastSingleTheorySession = null;
+let m_theoryPieceActiveSinceMs = null;
+let m_theoryPieceActiveAccumMs = 0;
 
 // Set up system theme detection
 const prefersDark = window.matchMedia("(prefers-color-scheme: dark)");
@@ -105,6 +168,8 @@ let m_boardEditManager = new BoardEditManager(m_board, m_canvas, () => {
   }
 });
 let m_theoryModeManager = new TheoryModeManager(m_board, mainCanvas);
+let m_theorySetManager = new TheorySetManager();
+let m_theoryGameLog = new TheoryGameLogRecorder();
 let m_boardGenerator = new BoardGenerator(m_board);
 let m_pieceSelector = new PieceSelector();
 let m_boardLoader = new BoardLoader(m_board, m_canvas);
@@ -198,6 +263,23 @@ export const GetMistakeGhostBoard = () => {
 
 export const G_Restart = function () {
   if (gameStateIsInGame() || m_gameState == GameState.GAME_OVER) {
+    if (m_theorySetManager.isLocked()) {
+      const gameNum = m_theorySetManager.currentGameNumber;
+      const totalGames = m_theorySetManager.targetGames;
+      openTheoryConfirmModal({
+        type: "restart",
+        title: "Restart entire set?",
+        message: `You are on Game ${gameNum} of ${totalGames}. Restarting will reset all progress and start over from Game 1.`,
+        confirmLabel: "Restart Set",
+        onConfirm: () => {
+          if (m_aiPlayer) {
+            m_aiPlayer.reset();
+          }
+          startGame();
+        },
+      });
+      return;
+    }
     if (m_aiPlayer) {
       m_aiPlayer.reset();
     }
@@ -206,39 +288,105 @@ export const G_Restart = function () {
 };
 
 export const G_Rewind = function () {
+  if (
+    (!gameStateIsInGame() && m_gameState !== GameState.GAME_OVER) ||
+    m_historyManager.history.length === 0
+  ) {
+    return;
+  }
+  const nowMs = window.performance.now();
+  const wasGameOver = m_gameState === GameState.GAME_OVER;
+  const fromIdx = m_historyManager.readIndex;
   // Manual navigation invalidates any active or queued mistake pause, plus any
   // mistake check still in flight.
   m_pendingMistake = null;
   m_engineDidAutoPause = null;
   m_autoRewindIndex = null;
   if (GameSettings.isTheoryMode()) {
+    if (m_isPaused) {
+      m_theoryGameLog.recordPauseEnd(nowMs);
+      if (m_theorySetManager.isInProgress()) {
+        m_theorySetManager.recordPauseEnd(nowMs);
+      }
+    }
     m_isPaused = false;
   }
   m_engineAnalysisManager.cancelInFlightRateMoveRequest();
   m_historyManager.rewindOnePiece();
+  const toIdx = m_historyManager.readIndex;
+  if (wasGameOver) {
+    m_lastSingleTheorySession = null;
+    if (GameSettings.isTheoryMode()) {
+      m_theoryGameLog.reopenFromGameOver(fromIdx, toIdx, nowMs);
+    }
+    if (m_theorySetManager.isActive()) {
+      m_theorySetManager.reopenLastGameFromUndo();
+      m_theorySetOverlayMinimized = false;
+    }
+  } else {
+    if (GameSettings.isTheoryMode()) {
+      m_theoryGameLog.recordUndo(fromIdx, toIdx, nowMs);
+    }
+    if (m_theorySetManager.isInProgress()) {
+      m_theorySetManager.recordUndo();
+    }
+  }
   loadSnapshotFromHistory();
+  refreshTheorySetUi();
 };
 
 export const G_FastForward = function () {
+  if (
+    (!gameStateIsInGame() && m_gameState !== GameState.GAME_OVER) ||
+    m_historyManager.readIndex >= m_historyManager.history.length - 1
+  ) {
+    return;
+  }
+  const nowMs = window.performance.now();
+  const fromIdx = m_historyManager.readIndex;
   // Manual navigation invalidates any active or queued mistake pause, plus any
   // mistake check still in flight.
   m_pendingMistake = null;
   m_engineDidAutoPause = null;
   m_autoRewindIndex = null;
   if (GameSettings.isTheoryMode()) {
+    if (m_isPaused) {
+      m_theoryGameLog.recordPauseEnd(nowMs);
+      if (m_theorySetManager.isInProgress()) {
+        m_theorySetManager.recordPauseEnd(nowMs);
+      }
+    }
     m_isPaused = false;
   }
   m_engineAnalysisManager.cancelInFlightRateMoveRequest();
   m_historyManager.fastForwardOnePiece();
+  const toIdx = m_historyManager.readIndex;
+  if (GameSettings.isTheoryMode()) {
+    m_theoryGameLog.recordRedo(fromIdx, toIdx, nowMs);
+  }
+  if (m_theorySetManager.isInProgress()) {
+    m_theorySetManager.recordRedo();
+  }
   loadSnapshotFromHistory();
+  refreshTheorySetUi();
 };
 
 export const G_StartPause = function () {
   // Either starts, pauses, or continues after game over
   if (m_gameState == GameState.GAME_OVER) {
+    if (m_theorySetManager.isBetweenGames()) {
+      startGame({ continuingSet: true });
+      return;
+    }
+    if (m_theorySetManager.isCompleted()) {
+      m_theorySetManager.reset();
+      m_theorySetOverlayMinimized = false;
+    }
+    m_lastSingleTheorySession = null;
     m_gameState = GameState.START_SCREEN;
     refreshHeaderText();
     refreshPreGame();
+    refreshTheorySetUi();
   } else if (
     m_gameState == GameState.START_SCREEN ||
     m_gameState == GameState.EDIT_STARTING_BOARD ||
@@ -250,8 +398,21 @@ export const G_StartPause = function () {
   }
 };
 
-export const G_Quit = function () {
+export const G_Quit = function (options = {}) {
+  if (!options.force && m_theorySetManager.isLocked()) {
+    const gameNum = m_theorySetManager.currentGameNumber;
+    const totalGames = m_theorySetManager.targetGames;
+    openTheoryConfirmModal({
+      type: "quit",
+      title: "Quit current set?",
+      message: `You are on Game ${gameNum} of ${totalGames}. Quitting will discard this set and return to the menu.`,
+      confirmLabel: "Quit Set",
+      onConfirm: () => G_Quit({ force: true }),
+    });
+    return;
+  }
   console.log("QUIT");
+  closeTheoryConfirmModal(false, /* skipTracking */ true);
   if (m_aiPlayer) {
     m_aiPlayer.reset();
   }
@@ -266,6 +427,10 @@ export const G_Quit = function () {
   m_engineDidAutoPause = null;
   m_mistakeGhostBoard = null;
   m_theoryModeManager.reset();
+  m_theorySetManager.reset();
+  m_theoryGameLog.reset();
+  m_lastSingleTheorySession = null;
+  m_theorySetOverlayMinimized = false;
   hideTheoryUnreachableToast();
   // Quits to menu
   m_gameState = GameState.START_SCREEN;
@@ -273,6 +438,7 @@ export const G_Quit = function () {
   refreshHeaderText();
   refreshPreGame();
   refreshTheoryUi();
+  refreshTheorySetUi();
 };
 
 export const G_PauseForMistake = function (historyIndex, resultBoard) {
@@ -475,6 +641,7 @@ function resetGameVariables() {
     : getLinesToTransition(m_level);
 
   // Get the first piece and put it in the next piece slot. Will be bumped to current in getNewPiece()
+  m_currentGamePrngSeed = m_pieceSelector.getPrngState();
   m_pieceSelector.generatePieceSequence();
 
   if (
@@ -561,12 +728,483 @@ function isTheoryNextBoxHidden() {
   );
 }
 
+function getTheoryTimerDurationMs() {
+  if (!GameSettings.isTheoryMode() || theoryTimerModeSelect == null) {
+    return 0;
+  }
+  const parsed = parseInt(theoryTimerModeSelect.value, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
 function isTheoryTimedModeEnabled() {
-  return (
+  return getTheoryTimerDurationMs() > 0;
+}
+
+function getTheoryPreviewDurationMs() {
+  const durationMs = getTheoryTimerDurationMs();
+  if (durationMs === 1000) {
+    return THEORY_PREVIEW_DURATION_1S_MS;
+  }
+  if (durationMs === 5000) {
+    return THEORY_PREVIEW_DURATION_5S_MS;
+  }
+  return 0;
+}
+
+function getSelectedTheorySetTarget() {
+  if (!GameSettings.isTheoryMode() || theorySetModeSelect == null) {
+    return 1;
+  }
+  const parsed = parseInt(theorySetModeSelect.value, 10);
+  return parsed === 5 || parsed === 10 ? parsed : 1;
+}
+
+function isTheoryConfirmModalOpen() {
+  return m_theoryConfirmModalState != null;
+}
+
+function resetTheoryPieceThinkTimer(startNow) {
+  m_theoryPieceActiveAccumMs = 0;
+  m_theoryPieceActiveSinceMs = startNow ? window.performance.now() : null;
+}
+
+function pauseTheoryPieceThinkTimer(nowMs) {
+  if (m_theoryPieceActiveSinceMs != null) {
+    m_theoryPieceActiveAccumMs += Math.max(
+      0,
+      nowMs - m_theoryPieceActiveSinceMs
+    );
+    m_theoryPieceActiveSinceMs = null;
+  }
+}
+
+function resumeTheoryPieceThinkTimer(nowMs) {
+  if (
     GameSettings.isTheoryMode() &&
-    theoryTimedModeCheckbox != null &&
-    theoryTimedModeCheckbox.checked
-  );
+    m_gameState === GameState.RUNNING &&
+    !m_isPaused &&
+    !isTheoryConfirmModalOpen() &&
+    !isTheoryInPreviewPhase() &&
+    m_theoryPieceActiveSinceMs == null
+  ) {
+    m_theoryPieceActiveSinceMs = nowMs;
+  }
+}
+
+function consumeTheoryPieceThinkMs(nowMs) {
+  pauseTheoryPieceThinkTimer(nowMs);
+  const elapsed = Math.max(0, Math.round(m_theoryPieceActiveAccumMs));
+  m_theoryPieceActiveAccumMs = 0;
+  return elapsed;
+}
+
+function openTheoryConfirmModal(config) {
+  if (!theoryConfirmModal) {
+    if (config && typeof config.onConfirm === "function") {
+      config.onConfirm();
+    }
+    return;
+  }
+  const nowMs = window.performance.now();
+  m_theoryConfirmModalState = config;
+  m_theoryConfirmModalOpenedAtMs = nowMs;
+  pauseTheoryPieceThinkTimer(nowMs);
+  if (theoryConfirmTitle) {
+    theoryConfirmTitle.textContent = config.title || "Confirm";
+  }
+  if (theoryConfirmMessage) {
+    theoryConfirmMessage.textContent = config.message || "";
+  }
+  if (theoryConfirmOkBtn) {
+    theoryConfirmOkBtn.textContent = config.confirmLabel || "Confirm";
+  }
+  m_theoryTimerLastTickTime = null;
+  theoryConfirmModal.style.display = "flex";
+}
+
+function closeTheoryConfirmModal(confirmed, skipTracking = false) {
+  const nowMs = window.performance.now();
+  const prevState = m_theoryConfirmModalState;
+  const openedAtMs = m_theoryConfirmModalOpenedAtMs;
+  m_theoryConfirmModalState = null;
+  m_theoryConfirmModalOpenedAtMs = null;
+  if (theoryConfirmModal) {
+    theoryConfirmModal.style.display = "none";
+  }
+  if (
+    !confirmed &&
+    !skipTracking &&
+    prevState &&
+    prevState.type === "restart" &&
+    m_theorySetManager.isInProgress()
+  ) {
+    const modalDur = openedAtMs != null ? Math.max(0, nowMs - openedAtMs) : 0;
+    m_theorySetManager.recordRestartCancel();
+    m_theoryGameLog.recordRestartCancel(modalDur, nowMs);
+  }
+  m_theoryTimerLastTickTime = null;
+  resumeTheoryPieceThinkTimer(nowMs);
+  if (
+    document.activeElement &&
+    typeof document.activeElement.blur === "function"
+  ) {
+    document.activeElement.blur();
+  }
+}
+
+export function G_HandleTheoryConfirmModalKeyDown(event) {
+  if (!isTheoryConfirmModalOpen()) {
+    return false;
+  }
+  event.preventDefault();
+  if (event.key === "Escape") {
+    closeTheoryConfirmModal(false);
+  } else if (event.key === "Enter") {
+    const onConfirm = m_theoryConfirmModalState.onConfirm;
+    closeTheoryConfirmModal(true);
+    if (typeof onConfirm === "function") {
+      onConfirm();
+    }
+  }
+  return true;
+}
+
+function formatSetAvgScore(val) {
+  return Math.round(val).toLocaleString("en-US");
+}
+
+function formatSetMedianScore(val) {
+  if (Math.abs(val - Math.round(val)) < 1e-6) {
+    return Math.round(val).toLocaleString("en-US");
+  }
+  return val.toLocaleString("en-US", {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
+}
+
+function formatSetLines(val, forceDecimal) {
+  if (forceDecimal) {
+    return val.toFixed(1);
+  }
+  if (Math.abs(val - Math.round(val)) < 1e-6) {
+    return String(Math.round(val));
+  }
+  return val.toFixed(1);
+}
+
+function captureTheorySetSettings() {
+  const selectedTapOption =
+    theoryTapSpeedSelect && theoryTapSpeedSelect.selectedOptions[0]
+      ? theoryTapSpeedSelect.selectedOptions[0].textContent
+      : "Unlimited";
+  return {
+    startingLevel: GameSettings.getStartingLevel(),
+    inputFrameTimeline: theoryTapSpeedSelect ? theoryTapSpeedSelect.value : "",
+    tapSpeedLabel: selectedTapOption,
+    nextBoxEnabled: Boolean(
+      theoryNextBoxCheckbox && theoryNextBoxCheckbox.checked
+    ),
+    timerDurationMs: getTheoryTimerDurationMs(),
+    droughtMode: GameSettings.shouldReduceLongBars(),
+    transition10Lines: GameSettings.shouldTransitionEvery10Lines(),
+    useFaithfulNesRng: m_pieceSelector.useFaithfulNesRng,
+  };
+}
+
+function formatTheorySetMeta(settings) {
+  if (!settings) {
+    return "";
+  }
+  const parts = [`Level ${settings.startingLevel}`];
+  if (settings.tapSpeedLabel) {
+    parts.push(settings.tapSpeedLabel);
+  }
+  if (settings.timerDurationMs > 0) {
+    parts.push(`${settings.timerDurationMs / 1000}s Timed`);
+  } else {
+    parts.push("Untimed");
+    parts.push(settings.nextBoxEnabled ? "Next Box" : "No Next Box");
+  }
+  return parts.join(" \u2022 ");
+}
+
+function syncTheorySetLocks() {
+  const locked = m_theorySetManager.isLocked();
+  if (theoryTapSpeedSelect) {
+    theoryTapSpeedSelect.disabled = locked;
+  }
+  if (theoryNextBoxCheckbox) {
+    theoryNextBoxCheckbox.disabled = locked;
+  }
+  if (theoryTimerModeSelect) {
+    theoryTimerModeSelect.disabled = locked;
+  }
+  if (theorySetModeSelect) {
+    theorySetModeSelect.disabled = locked;
+  }
+  GameSettingsUi.setGameplaySettingsLocked(locked);
+  setRightDrawerLocked(locked);
+  if (locked) {
+    m_engineAnalysisManager.cancelInFlightRateMoveRequest();
+    m_engineAnalysisManager.invalidatePrecompute();
+    m_engineAnalysisManager.clearMoveRating();
+    if (m_aiPlayer) {
+      m_aiPlayer.reset();
+    }
+  }
+}
+
+function getExportableTheorySession() {
+  if (m_theorySetManager.isCompleted()) {
+    return m_theorySetManager.exportSession();
+  }
+  if (
+    m_gameState === GameState.GAME_OVER &&
+    m_lastSingleTheorySession != null
+  ) {
+    return m_lastSingleTheorySession;
+  }
+  return null;
+}
+
+function downloadCurrentTheoryLog() {
+  const session = getExportableTheorySession();
+  if (!session) {
+    return;
+  }
+  const text = buildTheoryLogFileText(session);
+  const filename = buildTheoryLogFilename(session);
+  triggerTextFileDownload(filename, text);
+}
+
+function copyTextToClipboard(text) {
+  if (
+    navigator.clipboard &&
+    typeof navigator.clipboard.writeText === "function"
+  ) {
+    return navigator.clipboard.writeText(text).catch(() => {
+      fallbackCopyText(text);
+    });
+  }
+  fallbackCopyText(text);
+  return Promise.resolve();
+}
+
+function fallbackCopyText(text) {
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.focus();
+  ta.select();
+  try {
+    document.execCommand("copy");
+  } catch (err) {
+    console.warn("Clipboard copy failed:", err);
+  }
+  document.body.removeChild(ta);
+}
+
+function copyCurrentTheorySummary(buttonEl) {
+  const session = getExportableTheorySession();
+  if (!session) {
+    return;
+  }
+  const summary = buildTheorySummaryText(session);
+  copyTextToClipboard(summary).then(() => {
+    if (!buttonEl) {
+      return;
+    }
+    const orig = buttonEl.dataset.origLabel || buttonEl.textContent;
+    buttonEl.dataset.origLabel = orig;
+    buttonEl.textContent = "Copied!";
+    window.setTimeout(() => {
+      buttonEl.textContent = orig;
+    }, 1500);
+  });
+}
+
+function refreshTheorySetUi() {
+  syncTheorySetLocks();
+  const isSetActive = m_theorySetManager.isActive();
+  if (!isSetActive) {
+    if (theorySetOverlay) {
+      theorySetOverlay.style.display = "none";
+    }
+    const showSingleGameOverBar =
+      GameSettings.isTheoryMode() &&
+      m_gameState === GameState.GAME_OVER &&
+      m_lastSingleTheorySession != null;
+    if (theorySetStatusBar) {
+      theorySetStatusBar.style.display = showSingleGameOverBar
+        ? "flex"
+        : "none";
+    }
+    if (theorySetShowSummaryBtn) {
+      theorySetShowSummaryBtn.style.display = "none";
+    }
+    if (theorySingleDownloadLogBtn) {
+      theorySingleDownloadLogBtn.style.display = showSingleGameOverBar
+        ? "inline-block"
+        : "none";
+    }
+    if (theorySingleCopySummaryBtn) {
+      theorySingleCopySummaryBtn.style.display = showSingleGameOverBar
+        ? "inline-block"
+        : "none";
+    }
+    if (showSingleGameOverBar) {
+      const g = m_lastSingleTheorySession.games[0];
+      if (theorySetProgressBadge) {
+        theorySetProgressBadge.textContent = "Game Complete";
+      }
+      if (theorySetLiveStats && g) {
+        theorySetLiveStats.textContent = `${g.score.toLocaleString("en-US")} (${
+          g.lines
+        } L)`;
+      }
+    }
+    return;
+  }
+
+  if (theorySingleDownloadLogBtn) {
+    theorySingleDownloadLogBtn.style.display = "none";
+  }
+  if (theorySingleCopySummaryBtn) {
+    theorySingleCopySummaryBtn.style.display = "none";
+  }
+
+  const stats = m_theorySetManager.getSummaryStats();
+  const isBetween = m_theorySetManager.isBetweenGames();
+  const isCompleted = m_theorySetManager.isCompleted();
+
+  if (theorySetStatusBar) {
+    theorySetStatusBar.style.display = "flex";
+  }
+  if (theorySetProgressBadge) {
+    if (isCompleted) {
+      theorySetProgressBadge.textContent = `Set of ${stats.targetGames} Complete`;
+    } else if (isBetween) {
+      theorySetProgressBadge.textContent = `Set of ${stats.targetGames} \u2014 ${stats.completedCount}/${stats.targetGames} Done`;
+    } else {
+      theorySetProgressBadge.textContent = `Game ${m_theorySetManager.currentGameNumber} / ${stats.targetGames}`;
+    }
+  }
+  if (theorySetLiveStats) {
+    if (stats.completedCount > 0) {
+      theorySetLiveStats.textContent = `Avg ${formatSetAvgScore(
+        stats.avgScore
+      )} (${formatSetLines(
+        stats.avgLines,
+        true
+      )} L) \u2022 Med ${formatSetMedianScore(
+        stats.medianScore
+      )} (${formatSetLines(stats.medianLines, false)} L)`;
+    } else {
+      theorySetLiveStats.textContent = `Set of ${stats.targetGames}`;
+    }
+  }
+  if (theorySetShowSummaryBtn) {
+    theorySetShowSummaryBtn.style.display =
+      m_gameState === GameState.GAME_OVER &&
+      (isBetween || isCompleted) &&
+      m_theorySetOverlayMinimized
+        ? "inline-block"
+        : "none";
+  }
+
+  const showOverlay =
+    m_gameState === GameState.GAME_OVER &&
+    (isBetween || isCompleted) &&
+    !m_theorySetOverlayMinimized;
+  if (!theorySetOverlay) {
+    return;
+  }
+  theorySetOverlay.style.display = showOverlay ? "flex" : "none";
+  if (!showOverlay) {
+    return;
+  }
+
+  if (theorySetOverlayTitle) {
+    theorySetOverlayTitle.textContent = isCompleted
+      ? `Set of ${stats.targetGames} Complete!`
+      : `Game ${stats.completedCount} of ${stats.targetGames} Complete`;
+  }
+  if (theorySetOverlayMeta) {
+    theorySetOverlayMeta.textContent = formatTheorySetMeta(
+      m_theorySetManager.settings
+    );
+  }
+  if (theorySetAvgScore) {
+    theorySetAvgScore.textContent = formatSetAvgScore(stats.avgScore);
+  }
+  if (theorySetMedScore) {
+    theorySetMedScore.textContent = formatSetMedianScore(stats.medianScore);
+  }
+  if (theorySetAvgLines) {
+    theorySetAvgLines.textContent = formatSetLines(stats.avgLines, true);
+  }
+  if (theorySetMedLines) {
+    theorySetMedLines.textContent = formatSetLines(stats.medianLines, false);
+  }
+
+  if (theorySetGamesBody) {
+    theorySetGamesBody.innerHTML = "";
+    for (let i = 0; i < stats.targetGames; i++) {
+      const tr = document.createElement("tr");
+      const record = m_theorySetManager.completedGames[i];
+      if (record) {
+        if (isBetween && i === stats.completedCount - 1) {
+          tr.classList.add("theory-set-row-latest");
+        }
+        const cells = [
+          `#${record.gameNumber}`,
+          record.score.toLocaleString("en-US"),
+          String(record.lines),
+          String(record.endLevel),
+          `${record.tetrisRate}%`,
+        ];
+        for (const text of cells) {
+          const td = document.createElement("td");
+          td.textContent = text;
+          tr.appendChild(td);
+        }
+      } else {
+        tr.classList.add("theory-set-row-pending");
+        const cells = [`#${i + 1}`, "\u2014", "\u2014", "\u2014", "\u2014"];
+        for (const text of cells) {
+          const td = document.createElement("td");
+          td.textContent = text;
+          tr.appendChild(td);
+        }
+      }
+      theorySetGamesBody.appendChild(tr);
+    }
+  }
+
+  if (theorySetExportActions) {
+    theorySetExportActions.style.display = isCompleted ? "flex" : "none";
+  }
+  if (theorySetNextBtn) {
+    theorySetNextBtn.textContent = isCompleted
+      ? "New Set"
+      : `Next Game (${stats.completedCount + 1}/${stats.targetGames})`;
+  }
+  if (theorySetRestartBtn) {
+    theorySetRestartBtn.style.display = isBetween ? "inline-block" : "none";
+  }
+  if (theorySetQuitBtn) {
+    theorySetQuitBtn.textContent = isCompleted
+      ? "Back to Menu"
+      : "Quit to Menu";
+  }
+  if (theorySetHint) {
+    theorySetHint.textContent = isCompleted
+      ? "Press R for a new set \u2022 Enter for menu"
+      : "Press Enter for next game \u2022 R to restart set";
+  }
 }
 
 function isTheoryInPreviewPhase() {
@@ -578,16 +1216,17 @@ function isTheoryInPreviewPhase() {
 }
 
 function refreshTheoryTimerDisplay() {
-  const timedEnabled = isTheoryTimedModeEnabled();
+  const durationMs = getTheoryTimerDurationMs();
+  const timedEnabled = durationMs > 0;
   const showBar = timedEnabled && gameStateIsInGame();
-  // During the 400ms preview phase, show full 1.0s / 100% bar without exposing
+  // During the 400ms preview phase, show full duration / 100% bar without exposing
   // the preview countdown in the UI.
   const displayMs =
     m_theoryTimerPhase === "preview"
-      ? THEORY_TIMED_DURATION_MS
+      ? durationMs
       : m_theoryPieceTimerRemainingMs;
   if (theoryTimerReadout) {
-    theoryTimerReadout.style.display = timedEnabled ? "inline" : "none";
+    theoryTimerReadout.style.display = showBar ? "inline" : "none";
     theoryTimerReadout.textContent = `${(Math.max(0, displayMs) / 1000).toFixed(
       1
     )}s`;
@@ -596,7 +1235,8 @@ function refreshTheoryTimerDisplay() {
     theoryTimerBarTrack.style.display = showBar ? "block" : "none";
   }
   if (theoryTimerBarFill) {
-    const frac = Math.max(0, Math.min(1, displayMs / THEORY_TIMED_DURATION_MS));
+    const frac =
+      durationMs > 0 ? Math.max(0, Math.min(1, displayMs / durationMs)) : 0;
     theoryTimerBarFill.style.width = `${frac * 100}%`;
     if (frac <= 0.25) {
       theoryTimerBarFill.style.background = "#ff5a52";
@@ -609,12 +1249,16 @@ function refreshTheoryTimerDisplay() {
 }
 
 function resetTheoryPieceTimer() {
-  if (isTheoryTimedModeEnabled() && gameStateIsInGame()) {
+  const durationMs = getTheoryTimerDurationMs();
+  const previewDurationMs = getTheoryPreviewDurationMs();
+  if (previewDurationMs > 0 && gameStateIsInGame()) {
     m_theoryTimerPhase = "preview";
-    m_theoryPieceTimerRemainingMs = THEORY_PREVIEW_DURATION_MS;
+    m_theoryPieceTimerRemainingMs = previewDurationMs;
+    resetTheoryPieceThinkTimer(false);
   } else {
     m_theoryTimerPhase = "active";
-    m_theoryPieceTimerRemainingMs = THEORY_TIMED_DURATION_MS;
+    m_theoryPieceTimerRemainingMs = durationMs;
+    resetTheoryPieceThinkTimer(gameStateIsInGame());
   }
   m_theoryTimerLastTickTime = null;
   refreshTheoryTimerDisplay();
@@ -629,7 +1273,7 @@ function expireTheoryPieceTimer() {
       ? m_theoryModeManager.getPlacement()
       : m_theoryModeManager.getSpawnDropPlacement(m_currentPiece);
   if (targetPlacement) {
-    placeTheoryPiece(targetPlacement);
+    placeTheoryPiece(targetPlacement, /* isTimeout */ true);
   } else {
     triggerGameOver();
   }
@@ -639,6 +1283,7 @@ function tickTheoryTimer() {
   if (
     !isTheoryTimedModeEnabled() ||
     m_isPaused ||
+    isTheoryConfirmModalOpen() ||
     m_gameState !== GameState.RUNNING
   ) {
     m_theoryTimerLastTickTime = null;
@@ -658,7 +1303,8 @@ function tickTheoryTimer() {
   if (m_theoryTimerPhase === "preview") {
     if (m_theoryPieceTimerRemainingMs <= 0) {
       m_theoryTimerPhase = "active";
-      m_theoryPieceTimerRemainingMs = THEORY_TIMED_DURATION_MS;
+      m_theoryPieceTimerRemainingMs = getTheoryTimerDurationMs();
+      resetTheoryPieceThinkTimer(true);
       drawNextBox(m_nextPiece);
       m_theoryModeManager.recomputePlacement(m_currentPiece);
       refreshTheoryTimerDisplay();
@@ -725,7 +1371,21 @@ function showTheoryUnreachableToast(clientX, clientY) {
   }, 1600);
 }
 
-function startGame() {
+function startGame(options = {}) {
+  closeTheoryConfirmModal(false, /* skipTracking */ true);
+  m_theorySetOverlayMinimized = false;
+
+  if (options.continuingSet && m_theorySetManager.isBetweenGames()) {
+    m_theorySetManager.startNextGame();
+  } else if (GameSettings.isTheoryMode() && getSelectedTheorySetTarget() > 1) {
+    m_theorySetManager.startNewSet(
+      getSelectedTheorySetTarget(),
+      captureTheorySetSettings()
+    );
+  } else {
+    m_theorySetManager.reset();
+  }
+
   // Generate the starting board based on the desired starting board type
   switch (GameSettings.getStartingBoardType()) {
     case StartingBoardType.EMPTY:
@@ -766,7 +1426,23 @@ function startGame() {
     m_firstPieceDelay = 0;
     m_gameState = GameState.RUNNING;
     m_theoryModeManager.clearHover();
+    m_lastSingleTheorySession = null;
+    m_currentTheoryGameSettings = captureTheorySetSettings();
+    if (m_theorySetManager.isActive()) {
+      m_theorySetManager.setInitialSeed(m_currentGamePrngSeed);
+    }
+    m_theoryGameLog.startGame({
+      gameNumber: m_theorySetManager.isActive()
+        ? m_theorySetManager.currentGameNumber
+        : 1,
+      prngSeed: m_currentGamePrngSeed,
+      customPrefix: GameSettings.getPieceSequence(),
+      startLevel: m_level,
+      startPerfMs: window.performance.now(),
+    });
   } else {
+    m_theoryGameLog.reset();
+    m_lastSingleTheorySession = null;
     // Start the game in the first piece state
     m_firstPieceDelay = 90; // Extra delay for first piece
     m_gameState = GameState.FIRST_PIECE;
@@ -785,6 +1461,7 @@ function startGame() {
   refreshStats();
   refreshPreGame();
   refreshTheoryUi();
+  refreshTheorySetUi();
   if (GameSettings.isTheoryMode()) {
     resetTheoryPieceTimer();
     m_theoryModeManager.onNewPiece(m_currentPiece, getTheoryLookupContext());
@@ -794,6 +1471,7 @@ function startGame() {
 }
 
 function triggerGameOver() {
+  closeTheoryConfirmModal(false, /* skipTracking */ true);
   if (m_aiPlayer) {
     m_aiPlayer.reset();
   }
@@ -803,10 +1481,57 @@ function triggerGameOver() {
   m_engineAnalysisManager.cancelInFlightRateMoveRequest();
   m_theoryModeManager.reset();
   hideTheoryUnreachableToast();
+  const nowMs = window.performance.now();
+  pauseTheoryPieceThinkTimer(nowMs);
+  let finishedLogRecord = null;
+  if (GameSettings.isTheoryMode() && m_theoryGameLog.active) {
+    finishedLogRecord = m_theoryGameLog.finishGame({
+      score: m_score,
+      lines: m_lines,
+      tetrisCount: m_tetrisCount,
+      endLevel: m_level,
+      pieceCount: Math.max(0, m_historyManager.readIndex),
+      topoutPieceId: m_currentPiece ? m_currentPiece.id : "?",
+      nextPieceId: m_nextPiece ? m_nextPiece.id : "?",
+      boardHex: encodeBoardOccupancyHex(m_board),
+      nowPerfMs: nowMs,
+    });
+  }
+  if (m_theorySetManager.isInProgress()) {
+    m_theorySetManager.recordGameFinished(
+      finishedLogRecord || {
+        score: m_score,
+        lines: m_lines,
+        tetrisCount: m_tetrisCount,
+        endLevel: m_level,
+      },
+      nowMs
+    );
+    m_theorySetOverlayMinimized = false;
+  } else if (finishedLogRecord != null) {
+    m_lastSingleTheorySession = {
+      targetGames: 1,
+      setSeed: finishedLogRecord.prngSeed,
+      startedAt: finishedLogRecord.startedAt,
+      completedAt: finishedLogRecord.completedAt,
+      settings: m_currentTheoryGameSettings || captureTheorySetSettings(),
+      games: [finishedLogRecord],
+      stats: {
+        completedCount: 1,
+        targetGames: 1,
+        avgScore: finishedLogRecord.score,
+        medianScore: finishedLogRecord.score,
+        avgLines: finishedLogRecord.lines,
+        medianLines: finishedLogRecord.lines,
+        totalFlags: finishedLogRecord.flags,
+      },
+    };
+  }
   m_gameState = GameState.GAME_OVER;
   resetTheoryPieceTimer();
   refreshPreGame();
   refreshHeaderText();
+  refreshTheorySetUi();
   m_canvas.drawBoard();
 }
 
@@ -817,6 +1542,18 @@ function finishTurnAndSpawnNextPiece() {
   refreshScoreHUD();
 
   saveSnapshotToHistory();
+
+  if (
+    GameSettings.isTheoryMode() &&
+    m_theoryGameLog.active &&
+    m_historyManager.readIndex > 0 &&
+    m_historyManager.readIndex % 50 === 0
+  ) {
+    m_theoryGameLog.recordBoardCheckpoint(
+      m_historyManager.readIndex,
+      encodeBoardOccupancyHex(m_board)
+    );
+  }
 
   // Draw the next piece, since it's the end of ARE (and that's how NES does it)
   drawNextBox(m_nextPiece);
@@ -883,7 +1620,7 @@ function updateGameState() {
 function runOneFrame() {
   // If paused, skip the game logic below. Last-tick button memory is still
   // shifted at the end, so unpausing doesn't replay holds as new presses.
-  if (!m_isPaused) {
+  if (!m_isPaused && !isTheoryConfirmModalOpen()) {
     switch (m_gameState) {
       case GameState.FIRST_PIECE:
         // Waiting for first piece
@@ -1040,7 +1777,13 @@ function refreshHeaderText() {
           "Try to guess what StackRabbit would play, or click enter to start!";
         break;
       case GameState.GAME_OVER:
-        newText = "Game over!";
+        if (m_theorySetManager.isCompleted()) {
+          newText = `Set of ${m_theorySetManager.targetGames} complete!`;
+        } else if (m_theorySetManager.isBetweenGames()) {
+          newText = `Game ${m_theorySetManager.completedGames.length} of ${m_theorySetManager.targetGames} complete!`;
+        } else {
+          newText = "Game over!";
+        }
         break;
     }
   }
@@ -1144,6 +1887,7 @@ function lockPiece() {
 
   const lockHeight = m_currentPiece.getHeightFromBottom();
   m_currentPiece.lock();
+  m_theorySetManager.recordPieceLocked();
   m_inputManager.onPieceLock();
   m_canvas.drawBoard();
 
@@ -1191,9 +1935,22 @@ function lockPiece() {
   }
 }
 
-function placeTheoryPiece(placement) {
+function placeTheoryPiece(placement, isTimeout = false) {
   if (!m_currentPiece || !placement || !placement.isValid) {
     return;
+  }
+  if (GameSettings.isTheoryMode() && m_theoryGameLog.active) {
+    const nowMs = window.performance.now();
+    m_theoryGameLog.recordPlacement({
+      isTimeout: Boolean(isTimeout),
+      stepIdx: Math.max(0, m_historyManager.readIndex),
+      pieceId: m_currentPiece.id,
+      rot: placement.rotationIndex,
+      x: placement.x,
+      y: placement.dropY,
+      dtMs: consumeTheoryPieceThinkMs(nowMs),
+      nowPerfMs: nowMs,
+    });
   }
   m_currentPiece.rotationIndex = placement.rotationIndex;
   m_currentPiece.activeTetromino = placement.tetromino;
@@ -1317,6 +2074,23 @@ function togglePause() {
   // Pause using an independent variable so it'll finish all the
   // calculations for the current frame, then stop subsequent frames
   m_isPaused = !m_isPaused;
+  const now = window.performance.now();
+  if (GameSettings.isTheoryMode()) {
+    if (m_isPaused) {
+      pauseTheoryPieceThinkTimer(now);
+      m_theoryGameLog.recordPauseStart(now);
+    } else {
+      m_theoryGameLog.recordPauseEnd(now);
+      resumeTheoryPieceThinkTimer(now);
+    }
+  }
+  if (m_theorySetManager.isInProgress()) {
+    if (m_isPaused) {
+      m_theorySetManager.recordPauseStart(now);
+    } else {
+      m_theorySetManager.recordPauseEnd(now);
+    }
+  }
   m_engineDidAutoPause = null; // Clear this state
   m_autoRewindIndex = null;
   m_mistakeGhostBoard = null;
@@ -1377,7 +2151,16 @@ function gameStateIsInGame() {
 }
 
 export function G_IsAiPlayerRunning() {
-  return m_aiPlayer && m_aiPlayer.isEnabled() && gameStateIsInGame();
+  return (
+    !m_theorySetManager.isLocked() &&
+    m_aiPlayer &&
+    m_aiPlayer.isEnabled() &&
+    gameStateIsInGame()
+  );
+}
+
+export function G_IsTheorySetLocked() {
+  return m_theorySetManager.isLocked();
 }
 
 export function G_GetGameState() {
@@ -1405,6 +2188,7 @@ export function G_ApplyTheoryPlacement(rot, x, y) {
     !GameSettings.isTheoryMode() ||
     m_gameState !== GameState.RUNNING ||
     m_isPaused ||
+    isTheoryConfirmModalOpen() ||
     !m_currentPiece ||
     isTheoryInPreviewPhase()
   ) {
@@ -1438,6 +2222,7 @@ gameContainer.addEventListener("mousemove", function (e) {
   if (
     GameSettings.isTheoryMode() &&
     !isTheoryInPreviewPhase() &&
+    !isTheoryConfirmModalOpen() &&
     m_gameState === GameState.RUNNING &&
     !m_isPaused &&
     !G_IsAiPlayerRunning()
@@ -1465,6 +2250,7 @@ gameContainer.addEventListener("mousedown", function (e) {
     if (
       e.button === 0 &&
       !isTheoryInPreviewPhase() &&
+      !isTheoryConfirmModalOpen() &&
       m_gameState === GameState.RUNNING &&
       !m_isPaused &&
       !G_IsAiPlayerRunning() &&
@@ -1556,7 +2342,9 @@ for (const id in presetsMap) {
     deselectAllPresets();
     console.log("selecting:", id);
     el.classList.add("selected");
+    m_theorySetManager.reset();
     refreshTheoryUi();
+    refreshTheorySetUi();
   });
 }
 
@@ -1568,13 +2356,20 @@ document
     if (theoryNextBoxCheckbox != null) {
       theoryNextBoxCheckbox.checked = true;
     }
-    if (theoryTimedModeCheckbox != null) {
-      theoryTimedModeCheckbox.checked = false;
+    if (theoryTimerModeSelect != null) {
+      theoryTimerModeSelect.value = "0";
+    }
+    if (theorySetModeSelect != null) {
+      theorySetModeSelect.value = "1";
     }
     const prefs = getUiPrefs();
     prefs.theoryNextBoxEnabled = true;
     prefs.theoryTimedModeEnabled = false;
+    prefs.theoryTimerDurationMs = "0";
+    prefs.theorySetMode = "1";
     saveUiPrefs(prefs);
+    m_theorySetManager.reset();
+    refreshTheorySetUi();
     openRightDrawer();
     m_engineAnalysisManager.enableAdjustmentOptimizationMode();
     startGame();
@@ -1674,6 +2469,9 @@ if (theoryTapSpeedSelect) {
   }
   m_theoryModeManager.setInputFrameTimeline(theoryTapSpeedSelect.value);
   theoryTapSpeedSelect.addEventListener("change", (e) => {
+    if (m_theorySetManager.isLocked()) {
+      return;
+    }
     m_theoryModeManager.setInputFrameTimeline(theoryTapSpeedSelect.value);
     const prefs = getUiPrefs();
     prefs.theoryTapSpeed = theoryTapSpeedSelect.value;
@@ -1688,6 +2486,9 @@ if (theoryNextBoxCheckbox) {
       ? uiPrefs.theoryNextBoxEnabled
       : false;
   theoryNextBoxCheckbox.addEventListener("change", (e) => {
+    if (m_theorySetManager.isLocked()) {
+      return;
+    }
     const prefs = getUiPrefs();
     prefs.theoryNextBoxEnabled = theoryNextBoxCheckbox.checked;
     saveUiPrefs(prefs);
@@ -1696,20 +2497,132 @@ if (theoryNextBoxCheckbox) {
     e.target.blur();
   });
 }
-if (theoryTimedModeCheckbox) {
+if (theoryTimerModeSelect) {
   const uiPrefs = getUiPrefs();
-  theoryTimedModeCheckbox.checked =
-    typeof uiPrefs.theoryTimedModeEnabled === "boolean"
-      ? uiPrefs.theoryTimedModeEnabled
-      : false;
-  theoryTimedModeCheckbox.addEventListener("change", (e) => {
+  const savedDuration =
+    uiPrefs.theoryTimerDurationMs != null
+      ? String(uiPrefs.theoryTimerDurationMs)
+      : uiPrefs.theoryTimedModeEnabled === true
+      ? "1000"
+      : "0";
+  if (
+    Array.from(theoryTimerModeSelect.options).some(
+      (opt) => opt.value === savedDuration
+    )
+  ) {
+    theoryTimerModeSelect.value = savedDuration;
+  }
+  theoryTimerModeSelect.addEventListener("change", (e) => {
+    if (m_theorySetManager.isLocked()) {
+      return;
+    }
     const prefs = getUiPrefs();
-    prefs.theoryTimedModeEnabled = theoryTimedModeCheckbox.checked;
+    prefs.theoryTimerDurationMs = theoryTimerModeSelect.value;
+    prefs.theoryTimedModeEnabled =
+      parseInt(theoryTimerModeSelect.value, 10) > 0;
     saveUiPrefs(prefs);
     resetTheoryPieceTimer();
     refreshTheoryUi();
     drawActivePiece();
     e.target.blur();
+  });
+}
+if (theorySetModeSelect) {
+  const uiPrefs = getUiPrefs();
+  const savedSetMode =
+    uiPrefs.theorySetMode != null ? String(uiPrefs.theorySetMode) : "1";
+  if (
+    Array.from(theorySetModeSelect.options).some(
+      (opt) => opt.value === savedSetMode
+    )
+  ) {
+    theorySetModeSelect.value = savedSetMode;
+  }
+  theorySetModeSelect.addEventListener("change", (e) => {
+    if (m_theorySetManager.isLocked()) {
+      return;
+    }
+    const prefs = getUiPrefs();
+    prefs.theorySetMode = theorySetModeSelect.value;
+    saveUiPrefs(prefs);
+    e.target.blur();
+  });
+}
+if (theorySetNextBtn) {
+  theorySetNextBtn.addEventListener("click", () => {
+    if (m_theorySetManager.isBetweenGames()) {
+      startGame({ continuingSet: true });
+    } else if (m_theorySetManager.isCompleted()) {
+      startGame();
+    }
+  });
+}
+if (theorySetRestartBtn) {
+  theorySetRestartBtn.addEventListener("click", () => {
+    G_Restart();
+  });
+}
+if (theorySetQuitBtn) {
+  theorySetQuitBtn.addEventListener("click", () => {
+    G_Quit();
+  });
+}
+if (theorySetViewBoardBtn) {
+  theorySetViewBoardBtn.addEventListener("click", () => {
+    m_theorySetOverlayMinimized = true;
+    refreshTheorySetUi();
+  });
+}
+if (theorySetShowSummaryBtn) {
+  theorySetShowSummaryBtn.addEventListener("click", () => {
+    m_theorySetOverlayMinimized = false;
+    refreshTheorySetUi();
+  });
+}
+if (theorySetDownloadLogBtn) {
+  theorySetDownloadLogBtn.addEventListener("click", (e) => {
+    downloadCurrentTheoryLog();
+    e.target.blur();
+  });
+}
+if (theorySetCopySummaryBtn) {
+  theorySetCopySummaryBtn.addEventListener("click", (e) => {
+    copyCurrentTheorySummary(theorySetCopySummaryBtn);
+    e.target.blur();
+  });
+}
+if (theorySingleDownloadLogBtn) {
+  theorySingleDownloadLogBtn.addEventListener("click", (e) => {
+    downloadCurrentTheoryLog();
+    e.target.blur();
+  });
+}
+if (theorySingleCopySummaryBtn) {
+  theorySingleCopySummaryBtn.addEventListener("click", (e) => {
+    copyCurrentTheorySummary(theorySingleCopySummaryBtn);
+    e.target.blur();
+  });
+}
+if (theoryConfirmCancelBtn) {
+  theoryConfirmCancelBtn.addEventListener("click", () => {
+    closeTheoryConfirmModal(false);
+  });
+}
+if (theoryConfirmOkBtn) {
+  theoryConfirmOkBtn.addEventListener("click", () => {
+    const onConfirm =
+      m_theoryConfirmModalState && m_theoryConfirmModalState.onConfirm;
+    closeTheoryConfirmModal(true);
+    if (typeof onConfirm === "function") {
+      onConfirm();
+    }
+  });
+}
+if (theoryConfirmModal) {
+  theoryConfirmModal.addEventListener("click", (e) => {
+    if (e.target === theoryConfirmModal) {
+      closeTheoryConfirmModal(false);
+    }
   });
 }
 document.getElementById("preset-standard").click();

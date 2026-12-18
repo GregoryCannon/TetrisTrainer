@@ -173,6 +173,21 @@ body.right-open #right-panel {
   font-size: 16px;
 }
 
+#right-panel select {
+  font-size: 13.5px;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 4px;
+  background: #e1e1e1;
+  color: #000000;
+  cursor: pointer;
+}
+
+#right-panel select:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 #engine-config select {
   min-width: 45px;
 }

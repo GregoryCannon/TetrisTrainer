@@ -188,6 +188,15 @@ body.right-open #body-inner {
   padding-right: var(--right-drawer-width);
 }
 
+body.analysis-locked #right-drawer-tab,
+body.analysis-locked #right-panel {
+  display: none !important;
+}
+
+body.analysis-locked #body-inner {
+  padding-right: 0 !important;
+}
+
 body.left-open #left-drawer-tab .tab-label,
 body.right-open #right-drawer-tab .tab-label {
   max-width: 0;

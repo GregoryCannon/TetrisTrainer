@@ -201,7 +201,7 @@
                     <span class="theory-settings-title">Theory Settings</span>
                     <label class="theory-setting-item" for="theory-tap-speed">
                         <span>Input Speed:</span>
-                        <select id="theory-tap-speed">
+                        <select id="theory-tap-speed" class="theory-select">
                             <option value="">Unlimited</option>
                             <option value="X....." selected>10 Hz</option>
                             <option value="X.....X....X....">11 Hz</option>
@@ -217,11 +217,30 @@
                         <input id="theory-next-box-checkbox" type="checkbox">
                         <span>Next Box</span>
                     </label>
-                    <label class="theory-setting-item theory-checkbox-item" for="theory-timed-mode-checkbox">
-                        <input id="theory-timed-mode-checkbox" type="checkbox">
-                        <span>Timed</span>
+                    <label class="theory-setting-item" for="theory-timer-mode">
+                        <span>Timed:</span>
+                        <select id="theory-timer-mode" class="theory-select">
+                            <option value="0" selected>Off</option>
+                            <option value="1000">1s</option>
+                            <option value="5000">5s</option>
+                        </select>
                         <span id="theory-timer-readout" style="display: none;">1.0s</span>
                     </label>
+                    <label class="theory-setting-item" for="theory-set-mode">
+                        <span>Format:</span>
+                        <select id="theory-set-mode" class="theory-select">
+                            <option value="1" selected>Single</option>
+                            <option value="5">Set of 5</option>
+                            <option value="10">Set of 10</option>
+                        </select>
+                    </label>
+                </div>
+                <div id="theory-set-status-bar" style="display: none;">
+                    <span id="theory-set-progress-badge">Game 1 / 5</span>
+                    <span id="theory-set-live-stats"></span>
+                    <button type="button" id="theory-set-show-summary-btn" style="display: none;">Show Summary</button>
+                    <button type="button" id="theory-single-download-log-btn" class="theory-log-btn" style="display: none;">Download Log</button>
+                    <button type="button" id="theory-single-copy-summary-btn" class="theory-log-btn" style="display: none;">Copy Summary</button>
                 </div>
                 <div id="game-container">
                     <div id="board-wrapper">
@@ -231,6 +250,60 @@
                         <canvas id="main-canvas" width="500" height="560"></canvas>
                         <canvas id="preview-canvas" width="500" height="560"></canvas>
                         <svg id="precompute-overlay" viewBox="0 0 240 480" aria-hidden="true"></svg>
+                    </div>
+
+                    <div id="theory-set-overlay" style="display: none;" role="region" aria-label="Set summary">
+                        <div class="theory-set-card">
+                            <div class="theory-set-card-header">
+                                <div>
+                                    <div id="theory-set-overlay-title">Game 1 of 5 Complete</div>
+                                    <div id="theory-set-overlay-meta"></div>
+                                </div>
+                                <button type="button" id="theory-set-view-board-btn" class="theory-set-subtle-btn">View Board</button>
+                            </div>
+                            <div class="theory-set-stats-grid">
+                                <div class="theory-set-stat-tile">
+                                    <div class="theory-set-stat-label">Avg Score</div>
+                                    <div class="theory-set-stat-value" id="theory-set-avg-score">0</div>
+                                </div>
+                                <div class="theory-set-stat-tile">
+                                    <div class="theory-set-stat-label">Median Score</div>
+                                    <div class="theory-set-stat-value" id="theory-set-med-score">0</div>
+                                </div>
+                                <div class="theory-set-stat-tile">
+                                    <div class="theory-set-stat-label">Avg Lines</div>
+                                    <div class="theory-set-stat-value" id="theory-set-avg-lines">0.0</div>
+                                </div>
+                                <div class="theory-set-stat-tile">
+                                    <div class="theory-set-stat-label">Median Lines</div>
+                                    <div class="theory-set-stat-value" id="theory-set-med-lines">0</div>
+                                </div>
+                            </div>
+                            <div class="theory-set-table-wrap">
+                                <table class="theory-set-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Game</th>
+                                            <th>Score</th>
+                                            <th>Lines</th>
+                                            <th>Lv</th>
+                                            <th>TRT</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="theory-set-games-body"></tbody>
+                                </table>
+                            </div>
+                            <div class="theory-set-export-actions" id="theory-set-export-actions" style="display: none;">
+                                <button type="button" id="theory-set-download-log-btn" class="theory-set-subtle-btn">Download Log</button>
+                                <button type="button" id="theory-set-copy-summary-btn" class="theory-set-subtle-btn">Copy Summary</button>
+                            </div>
+                            <div class="theory-set-actions">
+                                <button type="button" id="theory-set-next-btn" class="button-primary">Next Game</button>
+                                <button type="button" id="theory-set-restart-btn">Restart Set</button>
+                                <button type="button" id="theory-set-quit-btn">Quit to Menu</button>
+                            </div>
+                            <div id="theory-set-hint"></div>
+                        </div>
                     </div>
 
                     <button class="button-primary" id="random-board-reset-button">
@@ -507,6 +580,20 @@
                 <div class="input-seq-row"><code>_</code><span>Hold direction through ARE (0 frames, preserves DAS)</span></div>
                 <div class="input-seq-row"><code>l r</code><span>Hold left / right without shifting (charging or wall-charging)</span></div>
                 <div class="input-seq-row"><code>e f i g</code><span>Rotate while still holding L/R for DAS</span></div>
+            </div>
+        </div>
+    </div>
+
+    <div id="theory-confirm-modal" class="modal-backdrop" role="dialog" aria-modal="true"
+        aria-labelledby="theory-confirm-title" style="display: none;">
+        <div class="modal-card theory-confirm-card">
+            <div class="modal-header">
+                <h3 id="theory-confirm-title">Restart entire set?</h3>
+            </div>
+            <p id="theory-confirm-message" class="modal-intro"></p>
+            <div class="theory-confirm-actions">
+                <button type="button" id="theory-confirm-cancel-btn">Cancel</button>
+                <button type="button" id="theory-confirm-ok-btn" class="button-primary">Restart Set</button>
             </div>
         </div>
     </div>

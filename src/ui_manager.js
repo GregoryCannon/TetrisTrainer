@@ -13,6 +13,9 @@ const rightTab = document.getElementById("right-drawer-tab");
 mainCanvas.setAttribute("height", BOARD_HEIGHT);
 mainCanvas.setAttribute("width", DISPLAY_FULL_WIDTH);
 
+let rightDrawerLocked = false;
+let rightDrawerOpenBeforeLock = null;
+
 function applyDrawer(side, open) {
   const className = side === "left" ? "left-open" : "right-open";
   document.body.classList.toggle(className, open);
@@ -23,6 +26,9 @@ function applyDrawer(side, open) {
 }
 
 function setDrawer(side, open) {
+  if (side === "right" && rightDrawerLocked && open) {
+    return;
+  }
   applyDrawer(side, open);
   // The analysis drawer's last state doubles as its "open on load" preference.
   if (side === "right") {
@@ -34,6 +40,25 @@ function setDrawer(side, open) {
 
 export function openRightDrawer() {
   setDrawer("right", true);
+}
+
+export function setRightDrawerLocked(locked) {
+  const shouldLock = Boolean(locked);
+  if (shouldLock === rightDrawerLocked) {
+    return;
+  }
+  rightDrawerLocked = shouldLock;
+  if (shouldLock) {
+    rightDrawerOpenBeforeLock = isDrawerOpen("right");
+    applyDrawer("right", false);
+    document.body.classList.add("analysis-locked");
+  } else {
+    document.body.classList.remove("analysis-locked");
+    if (rightDrawerOpenBeforeLock != null) {
+      applyDrawer("right", rightDrawerOpenBeforeLock);
+      rightDrawerOpenBeforeLock = null;
+    }
+  }
 }
 
 function isDrawerOpen(side) {

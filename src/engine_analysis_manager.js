@@ -12,6 +12,7 @@ import {
   G_ApplyTheoryPlacement,
   G_IsTheoryNextBoxHidden,
   G_IsTheoryTimedModeEnabled,
+  G_IsTheorySetLocked,
 } from ".";
 import { NUM_COLUMN, NUM_ROW, SquareState, GameState } from "./constants";
 import { DecompressBoard, getUiPrefs, saveUiPrefs } from "./utils";
@@ -898,7 +899,8 @@ EngineAnalysisManager.prototype.maybeAutoCalculateAdjustmentPath = function () {
     !isAdjAutoCalcEnabled() ||
     !isActiveTheoryPlacementAllowed() ||
     (typeof G_IsTheoryTimedModeEnabled === "function" &&
-      G_IsTheoryTimedModeEnabled())
+      G_IsTheoryTimedModeEnabled()) ||
+    (typeof G_IsTheorySetLocked === "function" && G_IsTheorySetLocked())
   ) {
     return;
   }
@@ -1137,6 +1139,9 @@ EngineAnalysisManager.prototype.makeRequest = async function (
   secondBoardOverride,
   isMistakeValidation
 ) {
+  if (typeof G_IsTheorySetLocked === "function" && G_IsTheorySetLocked()) {
+    return;
+  }
   if (
     isRateRequest &&
     (this.isAdjustmentPathMode() || !engineAutopauseCheckbox.checked)

@@ -15,6 +15,7 @@ import {
   G_TheoryRotateLeft,
   G_TheoryRotateRight,
   G_IsAiPlayerRunning,
+  G_HandleTheoryConfirmModalKeyDown,
 } from "./index.js";
 const GameSettings = require("./game_settings_manager");
 const keyEditPopup = document.getElementById("edit-key");
@@ -255,6 +256,14 @@ InputManager.prototype.keyDownListener = function (event) {
     keyEditPopup.style.visibility = "hidden";
     this.refreshKeyVisuals();
     this.saveKeyMapToCookie();
+    return;
+  }
+
+  if (
+    typeof G_HandleTheoryConfirmModalKeyDown === "function" &&
+    G_HandleTheoryConfirmModalKeyDown(event)
+  ) {
+    return;
   }
 
   // Handle global shortcuts
