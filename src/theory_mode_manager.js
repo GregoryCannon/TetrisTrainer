@@ -12,9 +12,12 @@ export function TheoryModeManager(board, canvasElement) {
   this.placement = null;
 
   this.inputFrameTimeline = "X.....";
+  this.cachedCooldown = timelineToCooldown(this.inputFrameTimeline);
   this.reachableSet = null;
   this.lookupEpoch = 0;
-  this.pendingEpoch = null;
+  this.isLookupPending = false;
+  // FIFO queue of in-flight worker request epochs; worker replies strictly in order.
+  this.pendingEpochs = [];
   this.workerInitialized = false;
   this.lastLookupContext = null;
   this.activePieceForLookup = null;
@@ -24,7 +27,33 @@ export function TheoryModeManager(board, canvasElement) {
   if (typeof Worker !== "undefined") {
     this.reachabilityWorker = new Worker("./wasm/stackrabbit-worker.js");
     this.reachabilityWorker.onmessage = this.onReachabilityMessage.bind(this);
+    this.reachabilityWorker.onerror = this.onReachabilityError.bind(this);
   }
+}
+
+/**
+ * Converts a tap timeline string (e.g. "X....." = 10 Hz -> cooldown 5) into an
+ * integer per-channel cooldown in frames. Returns null for empty / invalid
+ * timelines (treated as Unlimited). Multi-'X' timelines (e.g. fractional-Hz
+ * patterns) round to the nearest integer period.
+ */
+function timelineToCooldown(timeline) {
+  if (!timeline || typeof timeline !== "string" || !/^[X.-]+$/.test(timeline)) {
+    return null;
+  }
+  let xCount = 0;
+  for (let i = 0; i < timeline.length; i++) {
+    if (timeline[i] === "X") {
+      xCount++;
+    }
+  }
+  if (xCount === 0) {
+    return null;
+  }
+  if (xCount === 1) {
+    return timeline.length - 1;
+  }
+  return Math.max(0, Math.round(timeline.length / xCount) - 1);
 }
 
 function getTetrominoBounds(tetromino) {
@@ -220,11 +249,15 @@ TheoryModeManager.prototype.hasAnyOnBoardPlacement = function (piece) {
   return false;
 };
 
+TheoryModeManager.prototype.isUnlimitedSpeed = function () {
+  return this.cachedCooldown === null;
+};
+
 TheoryModeManager.prototype.hasAnyClickableMove = function (piece) {
   if (!piece) {
     return false;
   }
-  if (!this.inputFrameTimeline) {
+  if (this.isUnlimitedSpeed()) {
     return this.hasAnyOnBoardPlacement(piece);
   }
   if (this.reachableSet === null) {
@@ -265,9 +298,12 @@ TheoryModeManager.prototype.checkAvailableMoves = function () {
 
 TheoryModeManager.prototype.setInputFrameTimeline = function (timeline) {
   this.inputFrameTimeline = timeline || "";
-  if (!this.inputFrameTimeline) {
+  this.cachedCooldown = timelineToCooldown(this.inputFrameTimeline);
+  if (this.isUnlimitedSpeed()) {
+    // Bump lookupEpoch without clearing pendingEpochs so any in-flight FIFO
+    // worker replies are still shifted and ignored as stale.
     this.lookupEpoch += 1;
-    this.pendingEpoch = null;
+    this.isLookupPending = false;
     this.reachableSet = null;
     if (this.placement) {
       this.placement.isReachable = this.placement.isValid;
@@ -325,7 +361,7 @@ TheoryModeManager.prototype.isPlacementReachable = function (placement) {
   if (!placement || !placement.isValid) {
     return false;
   }
-  if (!this.inputFrameTimeline || this.reachableSet === null) {
+  if (this.isUnlimitedSpeed() || this.reachableSet === null) {
     return true;
   }
   const key = `${placement.rotationIndex}|${placement.x}|${placement.dropY}`;
@@ -334,9 +370,11 @@ TheoryModeManager.prototype.isPlacementReachable = function (placement) {
 
 TheoryModeManager.prototype.refreshReachability = function (contextInfo) {
   this.lastLookupContext = contextInfo;
-  if (!this.inputFrameTimeline || !this.reachabilityWorker || !contextInfo) {
+  const cooldown = this.cachedCooldown;
+  if (cooldown === null || !this.reachabilityWorker || !contextInfo) {
+    // Keep pendingEpochs intact so in-flight FIFO replies drain cleanly.
     this.lookupEpoch += 1;
-    this.pendingEpoch = null;
+    this.isLookupPending = false;
     this.reachableSet = null;
     if (this.placement) {
       this.placement.isReachable = this.placement.isValid;
@@ -349,47 +387,50 @@ TheoryModeManager.prototype.refreshReachability = function (contextInfo) {
     .join("")
     .replace(/2|3/g, "1");
 
-  let srLevel = Math.max(contextInfo.level || 0, 18);
-  let srLines = contextInfo.lines || 0;
-  if (srLevel === 28) {
-    srLines -= 10;
-    srLevel -= 1;
-  }
+  const srLevel = Math.max(contextInfo.level || 0, 18);
 
   const epoch = ++this.lookupEpoch;
-  this.pendingEpoch = epoch;
+  this.isLookupPending = true;
+  this.pendingEpochs.push(epoch);
   this.reachableSet = null;
   if (this.placement) {
     this.placement.isReachable = this.placement.isValid;
   }
 
   const params = {
-    level: srLevel,
-    lines: srLines,
-    inputFrameTimeline: this.inputFrameTimeline,
-    currentPiece: contextInfo.currentPieceId,
-    nextPiece: contextInfo.nextPieceId || "I",
     board: encodedBoard,
-    playoutLength: 0,
-    playoutCount: 0,
-    pruningBreadth: 12,
-    aggressionLevel: "safe",
-    dasCharge: -1,
-    reactionTime: 0,
+    level: srLevel,
+    currentPiece: contextInfo.currentPieceId,
+    dpadCooldown: cooldown,
+    rotCooldown: cooldown,
+    returnInputSequences: false,
   };
 
-  this.reachabilityWorker.postMessage(["getLockValueLookup", params]);
+  this.reachabilityWorker.postMessage(["bfsMoveSearch", params]);
+};
+
+TheoryModeManager.prototype.onReachabilityError = function (event) {
+  console.warn("Theory reachability worker error:", event);
+  this.isLookupPending = false;
+  this.pendingEpochs = [];
+  this.reachableSet = null;
+  this.workerInitialized = false;
+  this.reachabilityWorker = null;
+  if (this.placement) {
+    this.placement.isReachable = this.placement.isValid;
+  }
 };
 
 TheoryModeManager.prototype.onReachabilityMessage = function (event) {
   this.workerInitialized = true;
+  const responseEpoch = this.pendingEpochs.shift();
   const data = event.data;
-  if (this.pendingEpoch !== this.lookupEpoch) {
-    // A newer piece/board/Hz lookup was requested after this one; ignore stale
-    // response until the latest epoch lands.
+  if (responseEpoch !== this.lookupEpoch) {
+    // A newer piece/board/Hz lookup (or reset) superseded this response;
+    // ignore stale replies until the latest epoch lands.
     return;
   }
-  this.pendingEpoch = null;
+  this.isLookupPending = false;
   if (!data || data.error || !data.result) {
     if (data && data.error) {
       console.warn("Theory reachability lookup error:", data.error);
@@ -397,6 +438,7 @@ TheoryModeManager.prototype.onReachabilityMessage = function (event) {
     this.reachableSet = null;
   } else {
     this.reachableSet = new Set(Object.keys(data.result));
+    // Defensive fallback: straight spawn drop is always legal when spawn doesn't collide.
     const spawnDropKey = this.getSpawnDropKey(this.activePieceForLookup);
     if (spawnDropKey) {
       this.reachableSet.add(spawnDropKey);
@@ -428,13 +470,11 @@ TheoryModeManager.prototype.onNewPiece = function (
   } else if (currentPiece) {
     this.refreshReachability({
       currentPieceId: currentPiece.id,
-      nextPieceId: "I",
       level: 18,
-      lines: 0,
     });
   }
   this.recomputePlacement(currentPiece);
-  if (!this.inputFrameTimeline) {
+  if (this.isUnlimitedSpeed()) {
     this.checkAvailableMoves();
   }
 };
@@ -473,9 +513,9 @@ TheoryModeManager.prototype.hasValidPlacement = function () {
     return false;
   }
   if (
-    this.inputFrameTimeline &&
+    !this.isUnlimitedSpeed() &&
     this.workerInitialized &&
-    this.pendingEpoch !== null
+    this.isLookupPending
   ) {
     return false;
   }
@@ -487,8 +527,10 @@ TheoryModeManager.prototype.reset = function () {
   this.lastClientY = null;
   this.placement = null;
   this.reachableSet = null;
-  this.pendingEpoch = null;
+  this.isLookupPending = false;
   this.lastLookupContext = null;
   this.activePieceForLookup = null;
+  // Bump lookupEpoch without clearing pendingEpochs so any in-flight FIFO
+  // worker replies are still shifted and ignored as stale.
   this.lookupEpoch += 1;
 };

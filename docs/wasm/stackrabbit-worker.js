@@ -98,6 +98,12 @@ function maybeAppendSecondBoard(args) {
   }
 }
 
+function toValidatedInt32(value) {
+  return Number.isInteger(value) && value >= -0x80000000 && value <= 0x7fffffff
+    ? value
+    : -1;
+}
+
 // supported methods
 const API = {
   getLockValueLookup: (args) => {
@@ -130,6 +136,33 @@ const API = {
     const rawRes = Module.precomputeJson(getStackRabbitArgString(preArgs));
     return parseBackendJson(rawRes, "precomputeJson");
   },
+  // Optional rotCooldown defaults to dpadCooldown only when omitted (null/undefined);
+  // any non-integer value is forwarded as -1 so C++ rejects it cleanly.
+  bfsMoveSearch: (args) => {
+    const safeArgs = args && typeof args === "object" ? args : {};
+    const pieceIndex =
+      typeof safeArgs.currentPiece === "number"
+        ? toValidatedInt32(safeArgs.currentPiece)
+        : typeof safeArgs.currentPiece === "string" &&
+            SR_PIECES_INDEXES.hasOwnProperty(safeArgs.currentPiece)
+          ? SR_PIECES_INDEXES[safeArgs.currentPiece]
+          : -1;
+    const dpadCooldown = toValidatedInt32(safeArgs.dpadCooldown);
+    const rotCooldown =
+      safeArgs.rotCooldown == null
+        ? dpadCooldown
+        : toValidatedInt32(safeArgs.rotCooldown);
+    const returnInputSequences = Boolean(safeArgs.returnInputSequences);
+    const rawRes = Module.bfsMoveSearch(
+      typeof safeArgs.board === "string" ? safeArgs.board : "",
+      toValidatedInt32(safeArgs.level),
+      pieceIndex,
+      dpadCooldown,
+      rotCooldown,
+      returnInputSequences
+    );
+    return parseBackendJson(rawRes, "bfsMoveSearch");
+  },
 };
 
 function handle_message(e) {
@@ -139,7 +172,9 @@ function handle_message(e) {
     self.postMessage({ result });
   } catch (err) {
     console.error(err);
-    self.postMessage({ error: err.message });
+    self.postMessage({
+      error: err && err.message ? err.message : String(err),
+    });
   }
 }
 
