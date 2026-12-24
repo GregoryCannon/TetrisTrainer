@@ -119,7 +119,7 @@ const continueMistakeButton = document.getElementById(
 // good board (bestScore > 0). Worse boards get a multiplicative scale factor
 // applied to all three (see getAutopauseScaleFactor below).
 const AUTOPAUSE_BASE_THRESHOLDS = {
-  blunder: 15,
+  blunder: 20,
   mistake: 10,
   inaccuracy: 5,
 };
@@ -133,7 +133,7 @@ const AUTOPAUSE_SEVERITY_RANK = {
 // Eval differences are more extreme on worse boards, so scale all thresholds
 // up linearly as the best available eval gets worse:
 // - starts at 1.0x on good boards
-// - caps out at 3.0x at bestScore=-200.
+// - caps out at 4.0x at bestScore=-300.
 function getAutopauseScaleFactor(bestScore) {
   if (bestScore >= 0) {
     return 1.0;
@@ -307,8 +307,8 @@ const MOVE_RATING_STYLES = {
 function getMoveRatingDescription(ratingKey, flaggedSeverity) {
   const flagged =
     flaggedSeverity === "blunder" ||
-    flaggedSeverity === "mistake" ||
-    flaggedSeverity === "inaccuracy"
+      flaggedSeverity === "mistake" ||
+      flaggedSeverity === "inaccuracy"
       ? flaggedSeverity
       : "mistake";
   const article = flagged === "inaccuracy" ? "an" : "a";
@@ -442,7 +442,7 @@ EngineAnalysisManager.prototype.finalizeMoveRating = function (moveList) {
   const optedIn =
     severity != null &&
     AUTOPAUSE_SEVERITY_RANK[severity] >=
-      AUTOPAUSE_SEVERITY_RANK[getSelectedAutopauseLevel()];
+    AUTOPAUSE_SEVERITY_RANK[getSelectedAutopauseLevel()];
   showMoveRating(
     optedIn ? severity : "good",
     false,
@@ -1060,8 +1060,7 @@ EngineAnalysisManager.prototype.onMessage = function (event) {
       "Score difference:",
       scoreDeltaNoAdj,
       "(with adjustment: " + scoreDeltaWithAdj + ")",
-      `(thresholds x${
-        Number.isFinite(bestScore) ? getAutopauseScaleFactor(bestScore) : 1.0
+      `(thresholds x${Number.isFinite(bestScore) ? getAutopauseScaleFactor(bestScore) : 1.0
       })`
     );
     // If we have the post-adjustment rating, use the min of that and the pre-adjustment rating.
@@ -1105,9 +1104,9 @@ EngineAnalysisManager.prototype.onMessage = function (event) {
     const response = data.result;
     let parsedResult = this.requestInfo.isHybrid
       ? // The two lists are originally distinct properties in a JSON object. Instead concatenate them into one array.
-        response.noNextBox.concat(response.nextBox)
+      response.noNextBox.concat(response.nextBox)
       : // Just one list, no formatting needed
-        response;
+      response;
 
     if (this.requestInfo.isMistakeValidation) {
       this.finalizeMoveRating(parsedResult);
@@ -1219,8 +1218,8 @@ EngineAnalysisManager.prototype.makeRequest = async function (
     requestType = isRateRequest
       ? "rateMove"
       : isHybridRequest
-      ? "getTopMovesHybrid"
-      : "getTopMoves";
+        ? "getTopMovesHybrid"
+        : "getTopMoves";
     // Hardcode to disable depth >3 on automatic requests
     if (isRateRequest && depthChoice[1] > 3) {
       depthChoice = [343, 3]; // Exhaustive at depth 3
@@ -1434,8 +1433,8 @@ EngineAnalysisManager.prototype.loadPrecomputeResponse = function (
     response.reactionTime >= 60
       ? "No adj"
       : response.reactionTime === 0
-      ? "0f instant"
-      : `${response.reactionTime}f`;
+        ? "0f instant"
+        : `${response.reactionTime}f`;
 
   const headerWrap = document.createElement("div");
   headerWrap.classList.add("adj-plan-header");
@@ -1694,7 +1693,7 @@ EngineAnalysisManager.prototype.loadPrecomputeResponse = function (
           const moveLine = document.createElement("div");
           moveLine.textContent = pb
             ? getNotatedMoveCpp(pieceId, pb.rot, pb.x - 3) +
-              (pb.linesCleared > 0 ? ` (+${pb.linesCleared}L)` : "")
+            (pb.linesCleared > 0 ? ` (+${pb.linesCleared}L)` : "")
             : "—";
           tdMove.appendChild(moveLine);
           if (pb && pb.inputSequence) {
@@ -2104,9 +2103,8 @@ function addPlayoutView(parent, playoutObj, title, bgColorStr) {
   }
 
   const label = document.createElement("span");
-  label.innerHTML = `<strong>${title}:</strong> ${
-    playoutObj.score
-  }<br/>&nbsp;&nbsp;${movesFormatted.join("<br/>&nbsp;&nbsp;")}`;
+  label.innerHTML = `<strong>${title}:</strong> ${playoutObj.score
+    }<br/>&nbsp;&nbsp;${movesFormatted.join("<br/>&nbsp;&nbsp;")}`;
 
   leftPanel.appendChild(label);
 
