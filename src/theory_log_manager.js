@@ -230,16 +230,15 @@ function formatSettingsLine(targetGames, settings) {
     : "Unlimited";
   const timedLabel =
     s.timerDurationMs > 0 ? `${s.timerDurationMs / 1000}s` : "Off";
-  const nextBoxLabel =
-    s.timerDurationMs === 1000
-      ? "Off (400ms preview)"
-      : s.timerDurationMs === 5000
-      ? "Off (200ms preview)"
-      : s.timerDurationMs > 0
-      ? "Off (Timed)"
-      : s.nextBoxEnabled
-      ? "On"
-      : "Off";
+  const nextBoxLabel = s.nextBoxEnabled
+    ? "On"
+    : s.timerDurationMs === 1000
+    ? "Off (400ms preview)"
+    : s.timerDurationMs === 5000
+    ? "Off (200ms preview)"
+    : s.timerDurationMs > 0
+    ? "Off (Timed)"
+    : "Off";
   const parts = [
     `Format: ${formatLabel}`,
     `Level ${s.startingLevel != null ? s.startingLevel : 18}`,

@@ -198,7 +198,12 @@ export function isOfficialBenchmarkSession(session) {
   if (s.timerDurationMs !== OFFICIAL_BENCHMARK_SETTINGS.timerDurationMs) {
     return false;
   }
-  if (s.droughtMode || s.transition10Lines || s.useFaithfulNesRng === false) {
+  if (
+    s.nextBoxEnabled ||
+    s.droughtMode ||
+    s.transition10Lines ||
+    s.useFaithfulNesRng === false
+  ) {
     return false;
   }
   for (const g of session.games) {

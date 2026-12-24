@@ -72,6 +72,7 @@ const gameContainer = document.getElementById("game-container");
 const centerPanel = document.getElementById("center-panel");
 const controlsMovePieces = document.getElementById("controls-move-pieces");
 const controlsMouseLabel = document.getElementById("controls-mouse-label");
+const controlsTheoryLock = document.getElementById("controls-theory-lock");
 const theoryModeSettingsBar = document.getElementById("theory-mode-settings");
 const theoryTapSpeedSelect = document.getElementById("theory-tap-speed");
 const theoryNextBoxCheckbox = document.getElementById(
@@ -794,6 +795,9 @@ function isTheoryTimedModeEnabled() {
 }
 
 function getTheoryPreviewDurationMs() {
+  if (!isTheoryNextBoxHidden()) {
+    return 0;
+  }
   const durationMs = getTheoryTimerDurationMs();
   if (durationMs === 1000) {
     return THEORY_PREVIEW_DURATION_1S_MS;
@@ -1271,6 +1275,9 @@ function formatTheorySetMeta(settings) {
   }
   if (settings.timerDurationMs > 0) {
     parts.push(`${settings.timerDurationMs / 1000}s Timed`);
+    if (settings.nextBoxEnabled) {
+      parts.push("Next Box");
+    }
   } else {
     parts.push("Untimed");
     parts.push(settings.nextBoxEnabled ? "Next Box" : "No Next Box");
@@ -1706,6 +1713,9 @@ function refreshTheoryUi() {
   }
   if (controlsMouseLabel) {
     controlsMouseLabel.innerText = isTheory ? "Place pieces" : "Edit board";
+  }
+  if (controlsTheoryLock) {
+    controlsTheoryLock.style.display = isTheory ? "" : "none";
   }
   if (theoryModeSettingsBar) {
     theoryModeSettingsBar.style.display = isTheory ? "flex" : "none";
@@ -2204,7 +2214,7 @@ function refreshStats() {
 }
 
 function drawNextBox(nextPiece) {
-  if (isTheoryTimedModeEnabled()) {
+  if (isTheoryTimedModeEnabled() && isTheoryNextBoxHidden()) {
     m_canvas.drawNextBox(
       gameStateIsInGame() && m_theoryTimerPhase === "preview"
         ? m_currentPiece
@@ -2631,6 +2641,51 @@ gameContainer.addEventListener("mouseleave", function () {
   m_engineAnalysisManager.setPrecomputeBoardHoverDim(false);
 });
 
+function tryLockCurrentTheoryPlacement(toastX, toastY) {
+  if (
+    !GameSettings.isTheoryMode() ||
+    !gameStateIsInGame() ||
+    isTheoryInPreviewPhase() ||
+    isTheoryConfirmModalOpen() ||
+    m_gameState !== GameState.RUNNING ||
+    m_isPaused ||
+    G_IsAiPlayerRunning()
+  ) {
+    return false;
+  }
+  const placement = m_theoryModeManager.getPlacement();
+  if (m_theoryModeManager.hasValidPlacement()) {
+    hideTheoryUnreachableToast();
+    placeTheoryPiece(placement);
+    return true;
+  }
+  if (placement && placement.isValid && placement.isReachable === false) {
+    showTheoryUnreachableToast(toastX, toastY);
+  }
+  return false;
+}
+
+export function G_TheoryLockPlacement() {
+  if (
+    m_theoryModeManager.lastClientX == null ||
+    m_theoryModeManager.lastClientY == null
+  ) {
+    return false;
+  }
+  if (
+    !m_theoryModeManager.isEventInPlacementArea({
+      clientX: m_theoryModeManager.lastClientX,
+      clientY: m_theoryModeManager.lastClientY,
+    })
+  ) {
+    return false;
+  }
+  return tryLockCurrentTheoryPlacement(
+    m_theoryModeManager.lastClientX,
+    m_theoryModeManager.lastClientY
+  );
+}
+
 gameContainer.addEventListener("mousedown", function (e) {
   if (GameSettings.isTheoryMode() && gameStateIsInGame()) {
     if (
@@ -2647,17 +2702,7 @@ gameContainer.addEventListener("mousedown", function (e) {
     ) {
       e.preventDefault();
       m_theoryModeManager.onMouseMove(e, m_currentPiece);
-      const placement = m_theoryModeManager.getPlacement();
-      if (m_theoryModeManager.hasValidPlacement()) {
-        hideTheoryUnreachableToast();
-        placeTheoryPiece(placement);
-      } else if (
-        placement &&
-        placement.isValid &&
-        placement.isReachable === false
-      ) {
-        showTheoryUnreachableToast(e.clientX, e.clientY);
-      }
+      tryLockCurrentTheoryPlacement(e.clientX, e.clientY);
     }
   }
 });

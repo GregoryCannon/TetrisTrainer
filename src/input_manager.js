@@ -14,6 +14,7 @@ import {
   G_RotatePieceRight,
   G_TheoryRotateLeft,
   G_TheoryRotateRight,
+  G_TheoryLockPlacement,
   G_IsAiPlayerRunning,
   G_HandleTheoryConfirmModalKeyDown,
 } from "./index.js";
@@ -28,6 +29,7 @@ const DEFAULT_KEY_MAP = {
   QUIT: "q",
   ROTATE_LEFT: "z",
   ROTATE_RIGHT: "x",
+  THEORY_LOCK: " ",
   LEFT: "ArrowLeft",
   DOWN: "ArrowDown",
   RIGHT: "ArrowRight",
@@ -38,6 +40,7 @@ let KEY_MAP = DEFAULT_KEY_MAP;
 const idToKeyMap = [
   ["key-rot-left", "ROTATE_LEFT"],
   ["key-rot-right", "ROTATE_RIGHT"],
+  ["key-theory-lock", "THEORY_LOCK"],
   ["key-left", "LEFT"],
   ["key-right", "RIGHT"],
   ["key-down", "DOWN"],
@@ -73,7 +76,10 @@ InputManager.prototype.getKeyMapFromCookie = function () {
       .find((row) => row.startsWith("keymap="));
     if (keyMapCookie) {
       const keyMapCookieVal = keyMapCookie.split("=")[1];
-      KEY_MAP = JSON.parse(unescape(keyMapCookieVal));
+      KEY_MAP = {
+        ...DEFAULT_KEY_MAP,
+        ...JSON.parse(unescape(keyMapCookieVal)),
+      };
       this.refreshKeyVisuals();
     }
   }
@@ -93,6 +99,7 @@ const CUSTOM_KEY_DISPLAYS = {
   ArrowLeft: "←",
   ArrowDown: "↓",
   ArrowRight: "→",
+  " ": "SPACE",
 };
 
 InputManager.prototype.refreshKeyVisuals = function () {
@@ -266,6 +273,7 @@ function isTextInputElement(el) {
 
 InputManager.prototype.keyDownListener = function (event) {
   if (this.keyBeingEdited) {
+    event.preventDefault();
     KEY_MAP[this.keyBeingEdited] = event.key;
     this.keyBeingEdited = null;
     keyEditPopup.style.visibility = "hidden";
@@ -324,11 +332,16 @@ InputManager.prototype.keyDownListener = function (event) {
   // In Theory Mode, directional keys and DAS are unused; handle Z/X rotation
   // directly on keydown so fast taps are never dropped between 60Hz ticks.
   if (GameSettings.isTheoryMode()) {
+    if (event.key === KEY_MAP.THEORY_LOCK) {
+      event.preventDefault();
+    }
     if (!GetIsPaused() && G_GetGameState() === GameState.RUNNING) {
       if (event.key === KEY_MAP.ROTATE_LEFT) {
         G_TheoryRotateLeft();
       } else if (event.key === KEY_MAP.ROTATE_RIGHT) {
         G_TheoryRotateRight();
+      } else if (event.key === KEY_MAP.THEORY_LOCK) {
+        G_TheoryLockPlacement();
       }
     }
     return;
